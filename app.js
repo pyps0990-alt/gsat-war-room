@@ -238,12 +238,12 @@
 
   /* ---------- Toast ---------- */
   let toastTimer;
-  function toast(msg) {
+  function toast(msg, ms = 2800) {
     const el = $('#toast');
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+    toastTimer = setTimeout(() => el.classList.remove('show'), ms);
   }
 
   /* ---------- 計分 ----------
@@ -1964,6 +1964,7 @@
 
   // 沒有內建 PDF 檢視器的瀏覽器（手機）改用 PDF.js 逐頁畫出來
   const PDFJS_BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/';
+  const PDFLIB_URL = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.esm.min.js';
 
   const papers = {
     catalog: null,          // papers.json 的 papers 陣列
@@ -2154,7 +2155,7 @@
   }
 
   /* ---------- 檢視器 ---------- */
-  const viewer = { token: 0, url: null, blob: null, name: '', tabUrl: null, srcUrl: null, mode: null, doc: null, zoom: 1, pageUrls: [] };
+  const viewer = { token: 0, url: null, blob: null, name: '', tabUrl: null, srcUrl: null, mode: null, doc: null, zoom: 1, pageUrls: [], booklet: null };
 
   // 桌機瀏覽器有內建 PDF 檢視器，直接嵌入最清楚、列印也最完整；
   // 手機（尤其 Android）嵌入 PDF 只會變成下載，改用 PDF.js 自己畫
@@ -2177,7 +2178,7 @@
     if (viewer.url) URL.revokeObjectURL(viewer.url);
     viewer.doc?.destroy?.();
     viewer.pageUrls.forEach((u) => URL.revokeObjectURL(u));
-    Object.assign(viewer, { url: null, blob: null, doc: null, mode: null, tabUrl: null, srcUrl: null, pageUrls: [] });
+    Object.assign(viewer, { url: null, blob: null, doc: null, mode: null, tabUrl: null, srcUrl: null, pageUrls: [], booklet: null });
     setZoom(1);
     $('#pvZoom').hidden = true;
     const frame = $('#pvFrame');
@@ -2186,7 +2187,8 @@
     $('#pvPages').hidden = true;
     $('#pvPages').innerHTML = '';
     $('#printPaper').innerHTML = '';
-    ['#pvPrint', '#pvDownload', '#pvTab'].forEach((s) => { $(s).disabled = true; });
+    ['#pvPrint', '#pvDownload', '#pvTab', '#pvBooklet'].forEach((s) => { $(s).disabled = true; });
+    $('#pvBooklet').hidden = true;
   }
 
   function viewerMsg(text) {
@@ -2245,6 +2247,7 @@
     viewer.url = URL.createObjectURL(blob);
     $('#pvDownload').disabled = false;
     $('#pvTab').disabled = false;
+    prepBooklet(blob, token);
 
     if (nativePdf()) {
       viewer.mode = 'native';
@@ -2277,6 +2280,91 @@
       console.error(e);
       viewerMsg('這台裝置無法直接顯示，可以按「下載」或「新分頁開啟」。');
     }
+  }
+
+  /* ---------- A3 小冊子 ----------
+     把直式 A4 試卷兩頁併排到一張橫式 A3，頁序照騎馬釘排好：
+     雙面列印（短邊翻頁）→ 整疊對折 → 中間釘起來，就是跟考場一樣的試題本。
+     頁數不是 4 的倍數時在最後補空白頁。原本就是橫式大張的（答題卷）不需要排。 */
+  let pdfLibLoad = null;
+  const loadPdfLib = () => {
+    if (!pdfLibLoad) pdfLibLoad = import(PDFLIB_URL).catch((e) => { pdfLibLoad = null; throw e; });
+    return pdfLibLoad;
+  };
+
+  async function makeBooklet(bytes) {
+    const { PDFDocument, degrees } = await loadPdfLib();
+    const A3W = 1190.55, A3H = 841.89, SW = A3W / 2;
+    const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+    const pages = src.getPages();
+    const info = pages.map((p) => {
+      const box = p.getCropBox();
+      const rot = ((p.getRotation().angle % 360) + 360) % 360;
+      const side = rot === 90 || rot === 270;
+      return { box, rot, w: side ? box.height : box.width, h: side ? box.width : box.height };
+    });
+    if (pages.length < 3 || info[0].w > info[0].h) return null;
+    const out = await PDFDocument.create();
+    const emb = await out.embedPages(pages, info.map(({ box }) => ({
+      left: box.x, bottom: box.y, right: box.x + box.width, top: box.y + box.height })));
+    const n = Math.ceil(pages.length / 4) * 4;
+    const draw = (sheet, idx, left) => {
+      if (idx >= pages.length) return;                        // 補的空白頁
+      const { rot, w, h, box } = info[idx];
+      const s = Math.min(SW / w, A3H / h);
+      const x = left + (SW - w * s) / 2, y = (A3H - h * s) / 2;
+      const bw = box.width * s, bh = box.height * s;
+      const o = { xScale: s, yScale: s, rotate: degrees(-rot) };
+      if (rot === 0) Object.assign(o, { x, y });
+      else if (rot === 90) Object.assign(o, { x, y: y + bw });
+      else if (rot === 180) Object.assign(o, { x: x + bw, y: y + bh });
+      else Object.assign(o, { x: x + bh, y });
+      sheet.drawPage(emb[idx], o);
+    };
+    for (let i = 0; i < n / 4; i++) {
+      const front = out.addPage([A3W, A3H]);
+      draw(front, n - 1 - 2 * i, 0);
+      draw(front, 2 * i, SW);
+      const back = out.addPage([A3W, A3H]);
+      draw(back, 2 * i + 1, 0);
+      draw(back, n - 2 - 2 * i, SW);
+    }
+    return new Blob([await out.save()], { type: 'application/pdf' });
+  }
+
+  // 開檔後就在背景排好，按鈕按下去能立刻分享／下載（iPhone 分享要緊接在點擊之後）
+  async function prepBooklet(blob, token) {
+    const btn = $('#pvBooklet');
+    btn.hidden = false;
+    btn.disabled = true;
+    try {
+      const out = await makeBooklet(new Uint8Array(await blob.arrayBuffer()));
+      if (token !== viewer.token) return;
+      viewer.booklet = out;
+      btn.hidden = !out;
+      btn.disabled = !out;
+    } catch (e) {
+      console.warn('booklet', e);
+      if (token === viewer.token) btn.hidden = true;
+    }
+  }
+
+  const BOOKLET_TIP = '列印設定：A3 紙、雙面「短邊翻頁」、實際大小 → 整疊對折，中間釘起來';
+
+  async function downloadBooklet() {
+    const blob = viewer.booklet;
+    if (!blob) return;
+    const name = `${(viewer.name || 'paper.pdf').replace(/\.pdf$/i, '')}_A3小冊子.pdf`;
+    if (isIOS() && await shareBlob(name, `選「列印」或「儲存到檔案」。${BOOKLET_TIP}`, blob)) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast(BOOKLET_TIP, 7000);
   }
 
   /* 逐頁畫成圖片，畫一頁顯示一頁，長試卷不用等全部畫完。
@@ -2398,11 +2486,11 @@
     window.matchMedia('(display-mode: standalone)').matches;
 
   /* 自己的題本：用分享面板存檔，不離開 App */
-  async function shareBlob(name, hint = '在選單下方點「儲存到檔案」') {
+  async function shareBlob(name, hint = '在選單下方點「儲存到檔案」', blob = viewer.blob) {
     if (!navigator.canShare) return false;
-    const file = new File([viewer.blob], name, { type: 'application/pdf' });
+    const file = new File([blob], name, { type: 'application/pdf' });
     if (!navigator.canShare({ files: [file] })) return false;
-    toast(hint);
+    toast(hint, hint.length > 30 ? 7000 : 2800);
     try {
       await navigator.share({ files: [file] });
     } catch (e) {
@@ -2483,6 +2571,7 @@
     });
 
     $('#pvDownload').addEventListener('click', downloadCurrent);
+    $('#pvBooklet').addEventListener('click', downloadBooklet);
     bindZoomGestures();
 
     $('#pvTab').addEventListener('click', () => {
