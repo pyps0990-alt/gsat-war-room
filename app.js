@@ -25,8 +25,6 @@
   const SUBJECTS = ['國文', '英文', '數A', '物理', '化學', '生物', '地科'];
   const STUDY_SUBJECTS = [...SUBJECTS, '其他'];
 
-  // 番茄鐘：專注 25 分、短休 5 分、每 4 顆長休 15 分
-  const POMO = { focus: 25, short: 5, long: 15, longEvery: 4 };
   const REASONS = ['觀念混淆', '計算失誤', '審題粗心', '公式不熟', '題型新穎'];
   const MILESTONES = [7, 14, 30, 50, 100];
 
@@ -130,8 +128,8 @@
     quoteOffset: 0,
     zoom: 1,
     subject: '國文',          // 目前正在讀的科目
-    music: { source: 'ambient', ambient: 'rain', volume: 45, ytUrl: '', ytTitle: '', linkPomo: true, playing: false },
-    pomo: null,               // { mode, endsAt, remaining, cycles, day }
+    myPapers: [],             // 從雲端硬碟／裝置加入的題本
+    paperDone: {},            // 已寫完的試卷：{ 試卷 id: 完成日期 }
     exams: [],                // 模擬考成績
     events: [],               // 重要日程
     examPlan: [],             // 學測考程表
@@ -147,9 +145,11 @@
       } catch (e) {
         console.warn('讀取本機資料失敗，改用預設值', e);
       }
-      // 瀏覽器不允許載入後自動播放，所以播放狀態不該沿用上次的值，
-      // 否則按鈕會顯示「暫停」但其實沒有聲音
-      if (this.data.music) this.data.music.playing = false;
+      // 番茄鐘與專注音樂已移除，舊資料的欄位一併清掉
+      delete this.data.music;
+      delete this.data.pomo;
+      if (!Array.isArray(this.data.myPapers)) this.data.myPapers = [];
+      if (!this.data.paperDone || typeof this.data.paperDone !== 'object') this.data.paperDone = {};
 
       // 舊版考程表是一節一筆的平面陣列，新版改為每場考試含多天多節。
       // 沒有 days 的舊資料留著會讓渲染爆掉，直接丟棄讓使用者重新帶入。
@@ -1062,9 +1062,9 @@
     renderExams();
     renderWeak();
     renderAgenda();
-    if ($('#pomoRing')) renderPomo();
     renderRewards();
     renderMistakes();
+    renderPapers();
     renderTabDot();
   }
 
@@ -1946,471 +1946,554 @@
     });
   }
 
-  /* ---------- 番茄鐘 ----------
-     狀態用「結束時間戳」而非倒數計數器，重新整理或關掉分頁再回來都還準。 */
-  let pomoTimer = null;
-
-  const pomoState = () => {
-    let p = store.data.pomo;
-    if (!p || p.day !== today()) {
-      p = store.data.pomo = { mode: 'focus', endsAt: null, remaining: POMO.focus * 60000, cycles: 0, day: today() };
-    }
-    return p;
-  };
-
-  const pomoLeft = (p) => (p.endsAt ? Math.max(0, p.endsAt - Date.now()) : p.remaining);
-  const pomoTotal = (p) => (p.mode === 'focus' ? POMO.focus : p.mode === 'long' ? POMO.long : POMO.short) * 60000;
-
-  function beep() {
-    try {
-      const ac = new (window.AudioContext || window.webkitAudioContext)();
-      const o = ac.createOscillator(), g = ac.createGain();
-      o.connect(g); g.connect(ac.destination);
-      o.frequency.value = 660;
-      g.gain.setValueAtTime(0.0001, ac.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.22, ac.currentTime + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.9);
-      o.start(); o.stop(ac.currentTime + 0.95);
-      setTimeout(() => ac.close(), 1200);
-    } catch { /* 沒有音訊權限就算了 */ }
-  }
-
-  const RING_LEN = 2 * Math.PI * 98;   // 對應 SVG 裡 r = 98
-
-  function renderPomo() {
-    const p = pomoState();
-    const left = pomoLeft(p);
-    const mm = String(Math.floor(left / 60000)).padStart(2, '0');
-    const ss = String(Math.floor((left % 60000) / 1000)).padStart(2, '0');
-    const isBreak = p.mode !== 'focus';
-
-    $('#pomoTime').textContent = `${mm}:${ss}`;
-    $('#pomoMode').textContent = p.mode === 'focus' ? '專注' : p.mode === 'long' ? '長休息' : '短休息';
-    $('#pomoMode').className = 'pomo-mode' + (isBreak ? ' is-break' : '');
-    $('.card-pomo').classList.toggle('is-break', isBreak);
-
-    // 環從滿圈慢慢消耗掉
-    const progress = 1 - left / pomoTotal(p);
-    $('#pomoRing').style.strokeDashoffset = String(RING_LEN * (1 - progress));
-
-    $('#pomoSub').textContent = p.mode === 'focus' ? store.data.subject : '';
-    $('#pomoStart').textContent = p.endsAt ? '暫停' : (left < pomoTotal(p) ? '繼續' : '開始');
-
-    // 本輪四顆番茄的進度點
-    const inRound = p.cycles % POMO.longEvery;
-    $('#pomoDots').innerHTML = Array.from({ length: POMO.longEvery }, (_, i) =>
-      `<li class="${i < (inRound === 0 && p.cycles > 0 && isBreak ? POMO.longEvery : inRound) ? 'done' : ''}"></li>`).join('');
-
-    $('#pomoCycles').textContent = `今天 ${p.cycles} 顆`;
-    $('#pomoHint').textContent = p.mode === 'focus'
-      ? `結束後自動加 ${round1(POMO.focus / 60)} 小時到「${store.data.subject}」`
-      : '休息一下，讓腦袋沉澱';
-  }
-
-  function pomoTick() {
-    const p = pomoState();
-    if (!p.endsAt) return;
-    if (pomoLeft(p) > 0) { renderPomo(); return; }
-    pomoFinish();
-  }
-
-  function pomoFinish() {
-    const p = pomoState();
-    p.endsAt = null;
-    if (p.mode === 'focus') {
-      p.cycles += 1;
-      addHours(round1(POMO.focus / 60));       // 25 分 → 0.4 小時（四捨五入到 0.1）
-      p.mode = (p.cycles % POMO.longEvery === 0) ? 'long' : 'short';
-      musicOnPomo('pause');
-      toast(`第 ${p.cycles} 顆番茄完成，已加 ${round1(POMO.focus / 60)} 小時到「${store.data.subject}」`);
-    } else {
-      p.mode = 'focus';
-      toast('休息結束，回來繼續。');
-    }
-    p.remaining = pomoTotal(p);
-    beep();
-    save();
-    renderPomo();
-  }
-
-  function bindPomo() {
-    $('#pomoStart').addEventListener('click', () => {
-      const p = pomoState();
-      if (p.endsAt) {                       // 暫停
-        p.remaining = pomoLeft(p);
-        p.endsAt = null;
-        musicOnPomo('pause');
-      } else {                              // 開始／繼續
-        p.endsAt = Date.now() + (p.remaining || pomoTotal(p));
-        if (p.mode === 'focus') musicOnPomo('focus');
-      }
-      store.save();
-      renderPomo();
-    });
-
-    $('#pomoReset').addEventListener('click', () => {
-      const p = pomoState();
-      if (p.endsAt) musicOnPomo('pause');
-      p.endsAt = null;
-      p.remaining = pomoTotal(p);
-      store.save();
-      renderPomo();
-    });
-
-    $('#pomoSkip').addEventListener('click', () => {
-      const p = pomoState();
-      if (p.mode === 'focus' && !confirm('跳過這顆番茄？不會計入時數。')) return;
-      p.endsAt = null;
-      p.mode = p.mode === 'focus' ? 'short' : 'focus';
-      p.remaining = pomoTotal(p);
-      store.save();
-      renderPomo();
-    });
-
-    pomoTimer = setInterval(pomoTick, 500);
-    renderPomo();
-  }
-
   /* ============================================================
-     專注音樂：環境音用 Web Audio 即時合成（免檔案、可離線），
-     或嵌入 YouTube。兩者都能跟番茄鐘連動。
+     題目：大考中心歷屆試題、參考試卷、試辦考試，加上自己的題本
+     （雲端硬碟挑選，或從裝置加入、存在 IndexedDB）。
+     一律整份 PDF 檢視，可列印、下載。
      ============================================================ */
-  const AMBIENTS = {
-    rain:  { name: '雨聲',   type: 'bandpass', freq: 1400, q: 0.6, lfo: 0.18, depth: 0.28, gain: 0.55 },
-    waves: { name: '海浪',   type: 'lowpass',  freq: 520,  q: 0.8, lfo: 0.09, depth: 0.62, gain: 0.75, brown: true },
-    fan:   { name: '風扇',   type: 'lowpass',  freq: 320,  q: 0.5, lfo: 0.5,  depth: 0.06, gain: 0.8,  brown: true },
-    stream:{ name: '溪流',   type: 'highpass', freq: 900,  q: 0.7, lfo: 0.32, depth: 0.2,  gain: 0.4 },
-    white: { name: '白噪音', type: 'lowpass',  freq: 8000, q: 0.4, lfo: 0,    depth: 0,    gain: 0.35 }
+  const PAPER_KINDS = { gsat: '歷屆學測', ref: '參考試卷', trial: '試辦考試', mine: '我的題本' };
+  const PAPER_SUBJECTS = [
+    ['全部', null],
+    ['國文', ['國文', '國綜', '國寫']],
+    ['英文', ['英文']],
+    ['數學', ['數學', '數學A', '數學B']],
+    ['社會', ['社會']],
+    ['自然', ['自然']]
+  ];
+  const MINE_SUBJECTS = ['國文', '英文', '數學A', '數學B', '社會', '自然', '其他'];
+
+  // 沒有內建 PDF 檢視器的瀏覽器（手機）改用 PDF.js 逐頁畫出來
+  const PDFJS_BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/';
+
+  const papers = {
+    catalog: null,          // papers.json 的 papers 陣列
+    loading: null,
+    kind: 'gsat',
+    subject: '全部',
+    query: '',
+    blobs: new Map()        // 最近開過的 PDF：key → Blob（只留幾份，避免吃光記憶體）
   };
 
-  const music = {
-    ctx: null, src: null, filter: null, lfo: null, lfoGain: null, gain: null,
-    playing: false, pausedByPomo: false,
-
-    /* 4 秒的噪音緩衝，循環播放聽不出接縫 */
-    buildNoise(brown) {
-      const len = this.ctx.sampleRate * 4;
-      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-      const d = buf.getChannelData(0);
-      if (brown) {
-        let last = 0;
-        for (let i = 0; i < len; i++) {
-          const w = Math.random() * 2 - 1;
-          last = (last + 0.02 * w) / 1.02;
-          d[i] = last * 3.5;
-        }
-      } else {
-        for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-      }
-      // 頭尾各做一小段淡入淡出，避免循環時的爆音
-      const fade = Math.floor(this.ctx.sampleRate * 0.05);
-      for (let i = 0; i < fade; i++) {
-        d[i] *= i / fade;
-        d[len - 1 - i] *= i / fade;
-      }
-      return buf;
-    },
-
-    start() {
-      const preset = AMBIENTS[store.data.music.ambient] || AMBIENTS.rain;
-      this.stopNodes();
-      if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-      if (this.ctx.state === 'suspended') this.ctx.resume();
-
-      this.src = this.ctx.createBufferSource();
-      this.src.buffer = this.buildNoise(preset.brown);
-      this.src.loop = true;
-
-      this.filter = this.ctx.createBiquadFilter();
-      this.filter.type = preset.type;
-      this.filter.frequency.value = preset.freq;
-      this.filter.Q.value = preset.q;
-
-      this.gain = this.ctx.createGain();
-      this.gain.gain.value = 0;
-
-      this.src.connect(this.filter).connect(this.gain).connect(this.ctx.destination);
-
-      // 緩慢起伏，聽起來才不像單調的嘶聲
-      if (preset.lfo > 0) {
-        this.lfo = this.ctx.createOscillator();
-        this.lfo.frequency.value = preset.lfo;
-        this.lfoGain = this.ctx.createGain();
-        this.lfoGain.gain.value = preset.depth * preset.gain;
-        this.lfo.connect(this.lfoGain).connect(this.gain.gain);
-        this.lfo.start();
-      }
-
-      this.src.start();
-      this.fadeTo(this.targetGain(preset), 0.8);
-      this.playing = true;
-    },
-
-    targetGain(preset) {
-      const p = preset || AMBIENTS[store.data.music.ambient] || AMBIENTS.rain;
-      return (store.data.music.volume / 100) * p.gain;
-    },
-
-    fadeTo(v, sec) {
-      if (!this.gain) return;
-      const t = this.ctx.currentTime;
-      this.gain.gain.cancelScheduledValues(t);
-      this.gain.gain.setValueAtTime(Math.max(0.0001, this.gain.gain.value), t);
-      this.gain.gain.linearRampToValueAtTime(Math.max(0.0001, v), t + sec);
-    },
-
-    stopNodes() {
-      try { this.lfo?.stop(); } catch { /* 已停止 */ }
-      try { this.src?.stop(); } catch { /* 已停止 */ }
-      this.lfo = this.src = this.filter = this.gain = this.lfoGain = null;
-    },
-
-    stop() {
-      if (this.gain) {
-        this.fadeTo(0, 0.4);
-        const nodes = { src: this.src, lfo: this.lfo };
-        setTimeout(() => {
-          try { nodes.lfo?.stop(); } catch { /* ignore */ }
-          try { nodes.src?.stop(); } catch { /* ignore */ }
-        }, 500);
-        this.lfo = this.src = this.filter = this.gain = this.lfoGain = null;
-      } else {
-        this.stopNodes();
-      }
-      this.playing = false;
-    },
-
-    setVolume() {
-      if (this.playing && this.gain) this.fadeTo(this.targetGain(), 0.2);
-    }
-  };
-
-  /* ---------- YouTube ---------- */
-  function ytEmbedUrl(raw) {
-    let u;
-    try { u = new URL(raw.trim()); } catch { return null; }
-    const host = u.hostname.replace(/^www\./, '');
-    const base = 'https://www.youtube-nocookie.com/embed/';
-    const common = 'enablejsapi=1&rel=0&playsinline=1';
-
-    if (host === 'youtu.be') {
-      const id = u.pathname.slice(1);
-      return id ? `${base}${id}?${common}` : null;
-    }
-    if (!host.endsWith('youtube.com')) return null;
-
-    const list = u.searchParams.get('list');
-    const v = u.searchParams.get('v');
-    if (v) return `${base}${v}?${common}${list ? '&list=' + list : ''}`;
-    if (list) return `${base}videoseries?${common}&list=${list}`;
-    if (u.pathname.startsWith('/embed/')) return `${base}${u.pathname.slice(7)}?${common}`;
-    return null;
-  }
-
-  const ytFrame = () => $('#ytWrap iframe');
-
-  function ytCommand(func) {
-    const f = ytFrame();
-    if (!f?.contentWindow) return;
-    try {
-      f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args: [] }), '*');
-    } catch { /* 跨來源受限就算了 */ }
-  }
-
-  function loadYt(url, autoplay, title) {
-    const embed = ytEmbedUrl(url);
-    if (!embed) { toast('這個網址看起來不是 YouTube 影片或播放清單。'); return false; }
-    $('#ytPlayer').hidden = false;
-    $('#ytWrap').innerHTML =
-      `<iframe src="${embed}${autoplay ? '&autoplay=1' : ''}" title="專注音樂"
-        allow="autoplay; encrypted-media" allowfullscreen loading="lazy"
-        referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
-    if (title !== undefined) store.data.music.ytTitle = title;
-    $('#ytNow').textContent = store.data.music.ytTitle || '';
-    $('#ytNow').hidden = !store.data.music.ytTitle;
-    return true;
-  }
-
-  /* ---------- YouTube 搜尋 ---------- */
-  const YT_PRESETS = ['lofi 讀書', '古典鋼琴 專注', '白噪音 咖啡廳', 'Ghibli 鋼琴', '無歌詞 純音樂'];
-
-  function renderYtResults(items) {
-    const list = $('#ytResults');
-    list.hidden = items.length === 0;
-    list.innerHTML = items.map((it) => `
-      <li>
-        <button class="yt-item" type="button" data-yt-id="${esc(it.id)}" data-yt-title="${esc(it.title)}">
-          <img src="${esc(it.thumb)}" alt="" loading="lazy">
-          <span class="yt-item-text">
-            <span class="yt-item-title">${esc(it.title)}</span>
-            <span class="yt-item-ch">${esc(it.channel)}</span>
-          </span>
-        </button>
-      </li>`).join('');
-  }
-
-  function ytMessage(msg) {
-    $('#ytMsg').hidden = !msg;
-    $('#ytMsg').textContent = msg || '';
-  }
-
-  async function ytSearch(q) {
-    const btn = $('#ytSearchBtn');
-    btn.disabled = true;
-    const label = btn.textContent;
-    btn.textContent = '搜尋中…';
-    ytMessage('');
-    try {
-      const res = await fetch('/api/youtube', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ q })
+  function loadCatalog() {
+    if (papers.loading) return papers.loading;
+    papers.loading = fetch('./papers.json?v=23')
+      .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then((j) => { papers.catalog = j.papers || []; renderPapers(); })
+      .catch((e) => {
+        console.error(e);
+        papers.loading = null;
+        papers.catalog = null;
+        renderPapers('試卷清單載入失敗，確認網路後重新整理再試一次。');
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `伺服器回應 ${res.status}`);
+    return papers.loading;
+  }
 
-      renderYtResults(data.items || []);
-      if (!data.items?.length) ytMessage('找不到可以嵌入播放的結果，換個關鍵字試試。');
+  const subjectMatch = (s) => {
+    const group = PAPER_SUBJECTS.find(([name]) => name === papers.subject)?.[1];
+    if (!group) return true;
+    if (papers.subject === '數學') return group.includes(s) || s.startsWith('數學');
+    return group.includes(s);
+  };
+
+  /* 從檔名猜科目，猜不到就歸「其他」，使用者可以自己改 */
+  function guessSubject(name) {
+    const n = name.replace(/\s/g, '');
+    if (/數學?A|數A/i.test(n)) return '數學A';
+    if (/數學?B|數B/i.test(n)) return '數學B';
+    if (/數學/.test(n)) return '數學A';
+    if (/國文|國綜|國寫|國語/.test(n)) return '國文';
+    if (/英文|英語|English/i.test(n)) return '英文';
+    if (/社會|歷史|地理|公民/.test(n)) return '社會';
+    if (/自然|物理|化學|生物|地科|地球科學/.test(n)) return '自然';
+    return '其他';
+  }
+
+  const fileLabel = (f) => f.type;
+
+  function paperRow(p) {
+    const done = store.data.paperDone[p.id];
+    const files = p.files.map((f, i) => `
+      <button class="pp-file${f.type === '試題' ? ' is-main' : ''}" type="button"
+              data-popen="${esc(p.id)}" data-pfile="${i}">${esc(fileLabel(f))}</button>`).join('');
+    return `
+      <li class="pp-item${done ? ' is-done' : ''}">
+        <div class="pp-main">
+          <span class="tag tag-subject">${esc(p.subject)}</span>
+          <span class="pp-name">${esc(p.title)}</span>
+        </div>
+        <div class="pp-files">${files}</div>
+        <button class="pp-done" type="button" data-pdone="${esc(p.id)}" aria-pressed="${!!done}"
+                title="${done ? `${fmtDate(done)} 寫完` : '寫完後按一下做記號'}">${done ? '已寫' : '標記已寫'}</button>
+      </li>`;
+  }
+
+  function mineRow(m) {
+    const done = store.data.paperDone[m.id];
+    const where = m.source === 'drive' ? '雲端硬碟' : '這台裝置';
+    const opts = MINE_SUBJECTS.map((s) => `<option${s === m.subject ? ' selected' : ''}>${s}</option>`).join('');
+    return `
+      <li class="pp-item${done ? ' is-done' : ''}">
+        <div class="pp-main">
+          <select class="pp-subj" data-msubj="${esc(m.id)}" aria-label="「${esc(m.name)}」的科目">${opts}</select>
+          <span class="pp-name">${esc(m.name)}</span>
+          <span class="pp-where">${where}</span>
+        </div>
+        <div class="pp-files">
+          <button class="pp-file is-main" type="button" data-mopen="${esc(m.id)}">開啟</button>
+          <button class="pp-file" type="button" data-mdel="${esc(m.id)}" aria-label="從清單移除「${esc(m.name)}」">移除</button>
+        </div>
+        <button class="pp-done" type="button" data-pdone="${esc(m.id)}" aria-pressed="${!!done}">${done ? '已寫' : '標記已寫'}</button>
+      </li>`;
+  }
+
+  function renderPapers(errorMsg) {
+    const list = $('#ppList');
+    if (!list) return;
+    const isMine = papers.kind === 'mine';
+    $$('[data-pkind]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pkind === papers.kind)));
+    $$('#ppSubjects .chip').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.psubj === papers.subject)));
+    $('#ppMineBar').hidden = !isMine;
+    $('#ppSource').hidden = isMine;
+    const q = papers.query.trim().toLowerCase();
+    const empty = $('#ppEmpty');
+
+    if (isMine) {
+      const mine = store.data.myPapers.filter((m) =>
+        subjectMatch(m.subject) &&
+        (!q || m.name.toLowerCase().includes(q)));
+      list.dataset.view = 'mine';
+      list.innerHTML = mine.length ? `<ul class="pp-rows">${mine.map(mineRow).join('')}</ul>` : '';
+      empty.hidden = mine.length > 0;
+      empty.textContent = store.data.myPapers.length
+        ? '沒有符合篩選的題本。'
+        : '還沒有加入題本。北模、全模、學校模擬考的 PDF 放在雲端硬碟的話，按上方「從雲端硬碟選取」。';
+    } else if (!papers.catalog) {
+      list.innerHTML = '';
+      empty.hidden = false;
+      empty.textContent = errorMsg || '試卷清單載入中…';
+    } else {
+      const rows = papers.catalog.filter((p) =>
+        p.kind === papers.kind && subjectMatch(p.subject) &&
+        (!q || `${p.title} ${p.year} ${p.subject}`.toLowerCase().includes(q)));
+      // 依年度分組，最近三年預設展開；重畫時保留使用者自己開合的狀態
+      const sameView = list.dataset.view === `${papers.kind}|${papers.subject}|${q}`;
+      const openNow = new Set($$('#ppList .pp-year[open]').map((d) => d.dataset.y));
+      list.dataset.view = `${papers.kind}|${papers.subject}|${q}`;
+      const years = [...new Set(rows.map((p) => p.year))].sort((a, b) => b - a);
+      list.innerHTML = years.map((y, i) => {
+        const items = rows.filter((p) => p.year === y);
+        const doneN = items.filter((p) => store.data.paperDone[p.id]).length;
+        const head = papers.kind === 'gsat' ? `${y} 學年度` : (items[0].title.split('｜')[0]);
+        return `
+          <details class="pp-year" data-y="${y}"${(sameView ? openNow.has(String(y)) : i < 3 || q) ? ' open' : ''}>
+            <summary><span class="pp-year-name">${esc(head)}</span>
+              <span class="pp-year-count">${doneN ? `已寫 ${doneN}／` : ''}${items.length} 份</span></summary>
+            <ul class="pp-rows">${items.map(paperRow).join('')}</ul>
+          </details>`;
+      }).join('');
+      empty.hidden = rows.length > 0;
+      empty.textContent = '沒有符合篩選的試卷。';
+    }
+
+    const all = papers.catalog || [];
+    const doneAll = Object.keys(store.data.paperDone).length;
+    $('#ppStat').textContent = all.length
+      ? `大考中心 ${all.length} 份・已寫 ${doneAll} 份`
+      : '';
+  }
+
+  /* ---------- 取得 PDF ---------- */
+  const paperFileName = (url) => {
+    let n = url.split('/').pop() || 'paper.pdf';
+    try { n = decodeURIComponent(n); } catch { /* 保留原樣 */ }
+    return n;
+  };
+
+  function rememberBlob(key, blob) {
+    papers.blobs.set(key, blob);
+    while (papers.blobs.size > 4) papers.blobs.delete(papers.blobs.keys().next().value);
+  }
+
+  async function fetchCeec(url) {
+    if (papers.blobs.has(url)) return papers.blobs.get(url);
+    const res = await fetch(`/api/paper?u=${encodeURIComponent(url)}`);
+    if (!res.ok) {
+      let msg = `${res.status}`;
+      try { msg = (await res.json()).error || msg; } catch { /* 非 JSON */ }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    rememberBlob(url, blob);
+    return blob;
+  }
+
+  async function fetchMine(m) {
+    const key = `mine:${m.id}`;
+    if (papers.blobs.has(key)) return papers.blobs.get(key);
+    let blob;
+    if (m.source === 'local') {
+      blob = await idb.get(m.blobId);
+      if (!blob) throw new Error('這份題本只存在當初加入的那台裝置上，這裡讀不到。');
+    } else {
+      if (!window.googleAuth?.downloadDriveFile) throw new Error('Google 元件尚未載入，稍後再試。');
+      try {
+        blob = await window.googleAuth.downloadDriveFile(m.driveId);
+      } catch (e) {
+        if (e.status === 404 || e.status === 403) {
+          throw new Error('雲端硬碟拒絕存取。可能檔案已刪除，或換了 Google 帳號；移除後重新選取一次。');
+        }
+        throw new Error('無法從雲端硬碟下載，確認已登入 Google 後再試。');
+      }
+    }
+    const pdf = blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' });
+    rememberBlob(key, pdf);
+    return pdf;
+  }
+
+  /* ---------- 檢視器 ---------- */
+  const viewer = { token: 0, url: null, blob: null, name: '', tabUrl: null, mode: null, doc: null };
+
+  // 桌機瀏覽器有內建 PDF 檢視器，直接嵌入最清楚、列印也最完整；
+  // 手機（尤其 Android）嵌入 PDF 只會變成下載，改用 PDF.js 自己畫
+  const nativePdf = () => navigator.pdfViewerEnabled === true &&
+    window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+  let pdfjsLoad = null;
+  const loadPdfjs = () => {
+    if (!pdfjsLoad) {
+      pdfjsLoad = import(PDFJS_BASE + 'build/pdf.min.mjs').then((m) => {
+        m.GlobalWorkerOptions.workerSrc = PDFJS_BASE + 'build/pdf.worker.min.mjs';
+        return m;
+      }).catch((e) => { pdfjsLoad = null; throw e; });
+    }
+    return pdfjsLoad;
+  };
+
+  function resetViewer() {
+    viewer.token++;
+    if (viewer.url) URL.revokeObjectURL(viewer.url);
+    viewer.doc?.destroy?.();
+    Object.assign(viewer, { url: null, blob: null, doc: null, mode: null, tabUrl: null });
+    const frame = $('#pvFrame');
+    frame.hidden = true;
+    frame.removeAttribute('src');
+    $('#pvPages').hidden = true;
+    $('#pvPages').innerHTML = '';
+    ['#pvPrint', '#pvDownload', '#pvTab'].forEach((s) => { $(s).disabled = true; });
+  }
+
+  function viewerMsg(text) {
+    const m = $('#pvMsg');
+    m.hidden = !text;
+    m.textContent = text || '';
+  }
+
+  /* source: { title, files?: [{type,url}], index?, mine? } */
+  async function openPaper(source) {
+    const dlg = $('#paperViewer');
+    resetViewer();
+    const token = viewer.token;
+    $('#pvTitle').textContent = source.title;
+
+    // 同一份試卷的其他檔案（答案、評分原則…）放成切換鈕
+    const filesEl = $('#pvFiles');
+    if (source.files && source.files.length > 1) {
+      filesEl.hidden = false;
+      filesEl.innerHTML = source.files.map((f, i) =>
+        `<button class="seg-btn" type="button" data-pvfile="${i}" aria-pressed="${i === source.index}">${esc(f.type)}</button>`).join('');
+      filesEl.onclick = (e) => {
+        const b = e.target.closest('[data-pvfile]');
+        if (!b || Number(b.dataset.pvfile) === source.index) return;
+        openPaper({ ...source, index: Number(b.dataset.pvfile) });
+      };
+    } else {
+      filesEl.hidden = true;
+      filesEl.innerHTML = '';
+    }
+
+    if (!dlg.open) dlg.showModal();
+    viewerMsg('載入中…');
+
+    let blob;
+    try {
+      if (source.mine) {
+        blob = await fetchMine(source.mine);
+        viewer.name = /\.pdf$/i.test(source.mine.name) ? source.mine.name : `${source.mine.name}.pdf`;
+      } else {
+        const f = source.files[source.index];
+        blob = await fetchCeec(f.url);
+        viewer.name = paperFileName(f.url);
+        viewer.tabUrl = `/api/paper?u=${encodeURIComponent(f.url)}`;
+      }
+    } catch (e) {
+      if (token !== viewer.token) return;
+      console.error(e);
+      viewerMsg(`開不起來：${e.message || e}`);
+      return;
+    }
+    if (token !== viewer.token) return;
+
+    viewer.blob = blob;
+    viewer.url = URL.createObjectURL(blob);
+    $('#pvDownload').disabled = false;
+    $('#pvTab').disabled = false;
+
+    if (nativePdf()) {
+      viewer.mode = 'native';
+      const frame = $('#pvFrame');
+      frame.src = viewer.url;
+      frame.hidden = false;
+      viewerMsg('');
+      $('#pvPrint').disabled = false;
+      return;
+    }
+
+    viewer.mode = 'pdfjs';
+    try {
+      const pdfjs = await loadPdfjs();
+      const doc = await pdfjs.getDocument({
+        data: new Uint8Array(await blob.arrayBuffer()),
+        cMapUrl: PDFJS_BASE + 'cmaps/',
+        cMapPacked: true,
+        standardFontDataUrl: PDFJS_BASE + 'standard_fonts/'
+      }).promise;
+      if (token !== viewer.token) { doc.destroy(); return; }
+      viewer.doc = doc;
+      viewerMsg('');
+      $('#pvPrint').disabled = false;
+      await renderPages(doc, token);
+    } catch (e) {
+      if (token !== viewer.token) return;
+      console.error(e);
+      viewerMsg('這台裝置無法直接顯示，可以按「下載」或「新分頁開啟」。');
+    }
+  }
+
+  /* 逐頁畫到畫布上，畫一頁顯示一頁，長試卷不用等全部畫完 */
+  async function renderPages(doc, token) {
+    const wrap = $('#pvPages');
+    wrap.hidden = false;
+    const width = Math.max(320, wrap.clientWidth - 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    for (let i = 1; i <= doc.numPages; i++) {
+      if (token !== viewer.token) return;
+      const page = await doc.getPage(i);
+      const base = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: (width / base.width) * dpr });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.floor(vp.width);
+      canvas.height = Math.floor(vp.height);
+      canvas.className = 'pv-page';
+      canvas.setAttribute('aria-label', `第 ${i} 頁`);
+      wrap.appendChild(canvas);
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+      page.cleanup();
+    }
+  }
+
+  /* 手機列印：把每頁轉成 A4 寬的圖片放進列印區，再叫出系統列印 */
+  async function printViaImages() {
+    const doc = viewer.doc;
+    const out = $('#printPaper');
+    out.innerHTML = '';
+    toast('準備列印中…');
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i);
+      const base = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: 1654 / base.width });   // 約 200 dpi 的 A4 寬
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.floor(vp.width);
+      canvas.height = Math.floor(vp.height);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      page.cleanup();
+      const img = new Image();
+      img.src = canvas.toDataURL('image/jpeg', 0.9);
+      img.alt = '';
+      out.appendChild(img);
+    }
+    await Promise.all([...out.querySelectorAll('img')].map((im) => im.decode().catch(() => {})));
+    document.body.classList.add('is-printing-paper');
+    const done = () => {
+      document.body.classList.remove('is-printing-paper');
+      out.innerHTML = '';
+      window.removeEventListener('afterprint', done);
+    };
+    window.addEventListener('afterprint', done);
+    window.print();
+    // 有些行動瀏覽器不送 afterprint，保險起見延後清掉
+    setTimeout(() => { if (document.body.classList.contains('is-printing-paper')) done(); }, 60000);
+  }
+
+  function bindViewer() {
+    const dlg = $('#paperViewer');
+    dlg.addEventListener('close', resetViewer);
+
+    $('#pvPrint').addEventListener('click', async () => {
+      try {
+        if (viewer.mode === 'native') {
+          const w = $('#pvFrame').contentWindow;
+          w.focus();
+          w.print();
+        } else if (viewer.doc) {
+          await printViaImages();
+        }
+      } catch (e) {
+        console.error(e);
+        toast('這個瀏覽器不讓網頁直接列印，改用「新分頁開啟」後再列印。');
+      }
+    });
+
+    $('#pvDownload').addEventListener('click', () => {
+      if (!viewer.url) return;
+      const a = document.createElement('a');
+      // 大考中心的檔案走伺服器下載（檔名由標頭決定，手機也穩）；自己的題本用 blob
+      a.href = viewer.tabUrl ? `${viewer.tabUrl}&dl=1` : viewer.url;
+      a.download = viewer.name || 'paper.pdf';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    });
+
+    $('#pvTab').addEventListener('click', () => {
+      // 大考中心的檔案走轉送網址，分頁裡的檔名比較好看；自己的題本用 blob
+      const href = viewer.tabUrl || viewer.url;
+      if (href) window.open(href, '_blank', 'noopener');
+    });
+  }
+
+  /* ---------- 加入自己的題本 ---------- */
+  /* 剛加入的題本不該被先前的篩選藏起來 */
+  function showAllMine() {
+    papers.subject = '全部';
+    papers.query = '';
+    $('#ppSearch').value = '';
+  }
+
+  async function addFromDrive() {
+    if (!window.googleAuth?.pickPdfs) { toast('Google 元件還沒載入，稍後再試。'); return; }
+    let picked;
+    try {
+      picked = await window.googleAuth.pickPdfs();
     } catch (e) {
       console.error(e);
-      $('#ytResults').hidden = true;
-      ytMessage(e.message);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = label;
+      toast(/popup|closed|access_denied/i.test(String(e?.message || e))
+        ? '需要先完成 Google 授權才能選雲端硬碟的檔案。'
+        : '雲端硬碟選擇器開不起來，確認已在設定頁登入 Google。');
+      return;
     }
-  }
-
-  /* ---------- 統一的播放控制 ---------- */
-  const musicIsYt = () => store.data.music.source === 'youtube';
-
-  function musicPlay() {
-    if (musicIsYt()) {
-      if (!ytFrame()) {
-        if (!store.data.music.ytUrl || !loadYt(store.data.music.ytUrl, true)) return;
-      } else ytCommand('playVideo');
-    } else {
-      music.start();
+    if (!picked.length) return;
+    const have = new Set(store.data.myPapers.filter((m) => m.driveId).map((m) => m.driveId));
+    let added = 0;
+    for (const f of picked) {
+      if (have.has(f.id)) continue;
+      store.data.myPapers.unshift({
+        id: uid(), source: 'drive', driveId: f.id, name: f.name.replace(/\.pdf$/i, ''),
+        subject: guessSubject(f.name), addedAt: today()
+      });
+      added++;
     }
-    store.data.music.playing = true;
-    renderMusic();
+    showAllMine();
+    save();
+    toast(added ? `加入 ${added} 份題本` : '選的題本都已經在清單裡了');
   }
 
-  function musicPause() {
-    if (musicIsYt()) ytCommand('pauseVideo');
-    else music.stop();
-    store.data.music.playing = false;
-    renderMusic();
-  }
-
-  /* 番茄鐘連動 */
-  function musicOnPomo(action) {
-    if (!store.data.music.linkPomo) return;
-    if (action === 'focus') {
-      musicPlay();
-      music.pausedByPomo = false;
-    } else if (store.data.music.playing) {
-      musicPause();
-      music.pausedByPomo = true;
+  async function addFromDevice(files) {
+    let added = 0;
+    for (const file of files) {
+      if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) continue;
+      const id = uid();
+      try {
+        await idb.put(`pdf-${id}`, file);
+      } catch (e) {
+        console.error(e);
+        toast('裝置空間不足，存不下這份 PDF。');
+        break;
+      }
+      store.data.myPapers.unshift({
+        id, source: 'local', blobId: `pdf-${id}`, name: file.name.replace(/\.pdf$/i, ''),
+        subject: guessSubject(file.name), addedAt: today()
+      });
+      added++;
     }
+    if (added) { showAllMine(); save(); toast(`加入 ${added} 份題本（只存在這台裝置）`); }
+    else toast('只能加入 PDF 檔');
   }
 
-  function renderMusic() {
-    const m = store.data.music;
-    $$('.card-music .seg-btn').forEach((b) =>
-      b.setAttribute('aria-pressed', String(b.dataset.msrc === m.source)));
-    $('#ambientPane').hidden = m.source !== 'ambient';
-    $('#youtubePane').hidden = m.source !== 'youtube';
+  function bindPapers() {
+    $('#ppSubjects').innerHTML = PAPER_SUBJECTS.map(([name]) =>
+      `<button class="chip" type="button" data-psubj="${name}" aria-pressed="${name === '全部'}">${name}</button>`).join('');
 
-    $('#ambientList').innerHTML = Object.entries(AMBIENTS).map(([k, v]) =>
-      `<button class="chip" type="button" data-ambient="${k}" aria-pressed="${k === m.ambient}">${v.name}</button>`).join('');
-
-    $('#musicToggle').textContent = m.playing ? '暫停' : '播放';
-    $('#musicToggle').setAttribute('aria-pressed', String(!!m.playing));
-    $('#musicVol').value = m.volume;
-    $('#musicLinkPomo').checked = !!m.linkPomo;
-  }
-
-  function bindMusic() {
-    renderMusic();
-
-    $$('.card-music .seg-btn').forEach((b) => b.addEventListener('click', () => {
-      if (store.data.music.playing) musicPause();
-      store.data.music.source = b.dataset.msrc;
-      store.save();
-      renderMusic();
+    $$('[data-pkind]').forEach((b) => b.addEventListener('click', () => {
+      papers.kind = b.dataset.pkind;
+      renderPapers();
     }));
-
-    $('#ambientList').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-ambient]');
+    $('#ppSubjects').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-psubj]');
       if (!b) return;
-      store.data.music.ambient = b.dataset.ambient;
-      store.save();
-      renderMusic();
-      if (store.data.music.playing) music.start();   // 立刻換成新的音色
+      papers.subject = b.dataset.psubj;
+      renderPapers();
+    });
+    let searchTimer = null;
+    $('#ppSearch').addEventListener('input', (e) => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { papers.query = e.target.value; renderPapers(); }, 150);
     });
 
-    $('#musicToggle').addEventListener('click', () => {
-      store.data.music.playing ? musicPause() : musicPlay();
-    });
-
-    $('#musicVol').addEventListener('input', (e) => {
-      store.data.music.volume = Number(e.target.value);
-      music.setVolume();
-    });
-    $('#musicVol').addEventListener('change', () => store.save());
-
-    $('#musicLinkPomo').addEventListener('change', (e) => {
-      store.data.music.linkPomo = e.target.checked;
-      store.save();
-    });
-
-    $('#ytForm').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const url = $('#ytUrl').value.trim();
-      if (!url) return;
-      if (loadYt(url, false, '')) {
-        store.data.music.ytUrl = url;
-        store.save();
-        toast('已載入。按播放鍵開始。');
+    $('#ppList').addEventListener('click', (e) => {
+      const open = e.target.closest('[data-popen]');
+      if (open) {
+        const p = papers.catalog?.find((x) => x.id === open.dataset.popen);
+        if (p) openPaper({ title: p.title, files: p.files, index: Number(open.dataset.pfile) });
+        return;
+      }
+      const mopen = e.target.closest('[data-mopen]');
+      if (mopen) {
+        const m = store.data.myPapers.find((x) => x.id === mopen.dataset.mopen);
+        if (m) openPaper({ title: m.name, mine: m });
+        return;
+      }
+      const del = e.target.closest('[data-mdel]');
+      if (del) {
+        const m = store.data.myPapers.find((x) => x.id === del.dataset.mdel);
+        if (!m) return;
+        const note = m.source === 'drive' ? '（雲端硬碟裡的檔案不會被刪除）' : '';
+        if (!confirm(`從清單移除「${m.name}」？${note}`)) return;
+        if (m.blobId) idb.del(m.blobId).catch(() => {});
+        papers.blobs.delete(`mine:${m.id}`);
+        store.data.myPapers = store.data.myPapers.filter((x) => x !== m);
+        delete store.data.paperDone[m.id];
+        save();
+        return;
+      }
+      const done = e.target.closest('[data-pdone]');
+      if (done) {
+        const id = done.dataset.pdone;
+        if (store.data.paperDone[id]) delete store.data.paperDone[id];
+        else store.data.paperDone[id] = today();
+        save();
       }
     });
-
-    // 搜尋
-    $('#ytPresets').innerHTML = YT_PRESETS
-      .map((p) => `<button class="chip" type="button" data-preset="${esc(p)}">${esc(p)}</button>`).join('');
-
-    $('#ytPresets').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-preset]');
-      if (!b) return;
-      $('#ytQuery').value = b.dataset.preset;
-      ytSearch(b.dataset.preset);
+    $('#ppList').addEventListener('change', (e) => {
+      const sel = e.target.closest('[data-msubj]');
+      if (!sel) return;
+      const m = store.data.myPapers.find((x) => x.id === sel.dataset.msubj);
+      if (m) { m.subject = sel.value; save(); }
     });
 
-    $('#ytSearchForm').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const q = $('#ytQuery').value.trim();
-      if (q) ytSearch(q);
+    $('#ppDrive').addEventListener('click', addFromDrive);
+    $('#ppLocal').addEventListener('click', () => $('#ppLocalInput').click());
+    $('#ppLocalInput').addEventListener('change', async (e) => {
+      const files = [...e.target.files];
+      e.target.value = '';
+      if (files.length) await addFromDevice(files);
     });
 
-    $('#ytResults').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-yt-id]');
-      if (!b) return;
-      const url = `https://www.youtube.com/watch?v=${b.dataset.ytId}`;
-      if (loadYt(url, true, b.dataset.ytTitle)) {
-        store.data.music.ytUrl = url;
-        store.data.music.playing = true;
-        store.save();
-        $('#ytResults').hidden = true;
-        renderMusic();
-      }
-    });
-
-    if (store.data.music.ytUrl) {
-      $('#ytUrl').value = store.data.music.ytUrl;
-      $('#ytNow').textContent = store.data.music.ytTitle || '';
-      $('#ytNow').hidden = !store.data.music.ytTitle;
-    }
+    bindViewer();
+    renderPapers();
+    loadCatalog();
   }
 
   /* 打卡項目編輯 */
@@ -2567,8 +2650,7 @@
     bindDialogs();
     bindBackup();
     bindTaskEditor();
-    bindMusic();
-    bindPomo();
+    bindPapers();
     bindZoom();
     bindTabs();
     bindCursor();

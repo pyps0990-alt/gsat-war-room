@@ -27,6 +27,11 @@ Google 只允許從你事先登記的網址發起登入，所以這一步必須�
 
 - `Google Drive API`
 - `Gmail API`
+- `Google Picker API`（「題目」分頁從雲端硬碟選題本用）
+
+> Picker 沿用 Firebase 的網頁 API 金鑰（`google.js` 裡的 `PICKER_API_KEY`）。如果你在
+> **API 和服務 → 憑證** 裡替這把金鑰設了「API 限制」，記得把 **Google Picker API** 也勾進去；
+> 「應用程式限制」若是 HTTP 參照網址，要包含你的 Vercel 網址。
 
 ### 3. 設定 OAuth 同意畫面
 左側 **API 和服務 → OAuth 同意畫面**：
@@ -70,7 +75,7 @@ const CLIENT_ID = '你的用戶端ID.apps.googleusercontent.com';
 
 - **用戶端 ID 不是密鑰**，本來就會出現在前端原始碼裡，公開沒有問題。真正的保護是第 4 步的「已授權的 JavaScript 來源」白名單 —— 只有你登記的網址能用這組 ID 發起登入。
 - 權限範圍刻意選最窄的兩個：
-  - `drive.file`：**只能存取這個 app 自己建立的檔案**，碰不到你雲端硬碟裡的其他任何東西
+  - `drive.file`：**只能存取這個 app 自己建立的檔案，以及你在 Picker 裡親手選的檔案**，碰不到你雲端硬碟裡的其他任何東西
   - `gmail.send`：**只能寄信，不能讀取**你的任何郵件
 - 存取權杖只放在 `sessionStorage`，關掉分頁就消失，不會長期留存。
 
