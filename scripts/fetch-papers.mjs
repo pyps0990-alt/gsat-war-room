@@ -6,7 +6,7 @@
    repo，看的時候經由 /api/paper 從大考中心轉送。
 
    收錄：
-   - 學科能力測驗 歷年試題（一般試題，83 學年度起，全部科目）
+   - 學科能力測驗 歷年試題（一般試題，108 學年度起，全部科目）
    - 學測參考試卷（各課綱版本）
    - 109、110 年試辦考試
 
@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const BASE = 'https://www.ceec.edu.tw';
+const MIN_YEAR = 108;   // 只收 108 學年度以後（含）的試卷
 const GENERAL = '/xmfile?xsmsid=0J052424829869345634';   // 學測 一般試題
 
 // 參考試卷與試辦考試的內容頁（標題、課綱說明由這裡指定，較好讀）
@@ -159,11 +160,13 @@ async function fetchDetail(page) {
 
 const general = await fetchGeneral();
 const extra = [];
-for (const p of DETAIL_PAGES) extra.push(...await fetchDetail(p));
+for (const p of DETAIL_PAGES.filter((x) => x.year >= MIN_YEAR)) extra.push(...await fetchDetail(p));
 
 // 同一份清單出現兩次（大考中心偶爾重貼）時去重
 const seen = new Set();
-const papers = [...general, ...extra].filter((p) => (seen.has(p.id) ? false : seen.add(p.id)));
+const papers = [...general, ...extra]
+  .filter((p) => p.year >= MIN_YEAR)
+  .filter((p) => (seen.has(p.id) ? false : seen.add(p.id)));
 
 const outFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'papers.json');
 await writeFile(outFile, JSON.stringify({
@@ -172,4 +175,4 @@ await writeFile(outFile, JSON.stringify({
   papers
 }, null, 1) + '\n');
 
-console.log(`歷年試題 ${general.length} 份、參考試卷／試辦 ${extra.length} 份 → papers.json`);
+console.log(`${MIN_YEAR} 學年度以後共 ${papers.length} 份 → papers.json`);

@@ -1976,7 +1976,7 @@
 
   function loadCatalog() {
     if (papers.loading) return papers.loading;
-    papers.loading = fetch('./papers.json?v=23')
+    papers.loading = fetch('./papers.json?v=24')
       .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then((j) => { papers.catalog = j.papers || []; renderPapers(); })
       .catch((e) => {
