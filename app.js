@@ -1976,7 +1976,7 @@
 
   function loadCatalog() {
     if (papers.loading) return papers.loading;
-    papers.loading = fetch('./papers.json?v=24')
+    papers.loading = fetch('./papers.json?v=25')
       .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then((j) => { papers.catalog = j.papers || []; renderPapers(); })
       .catch((e) => {
@@ -2151,7 +2151,7 @@
   }
 
   /* ---------- 檢視器 ---------- */
-  const viewer = { token: 0, url: null, blob: null, name: '', tabUrl: null, mode: null, doc: null };
+  const viewer = { token: 0, url: null, blob: null, name: '', tabUrl: null, mode: null, doc: null, zoom: 1, pageUrls: [] };
 
   // 桌機瀏覽器有內建 PDF 檢視器，直接嵌入最清楚、列印也最完整；
   // 手機（尤其 Android）嵌入 PDF 只會變成下載，改用 PDF.js 自己畫
@@ -2173,7 +2173,10 @@
     viewer.token++;
     if (viewer.url) URL.revokeObjectURL(viewer.url);
     viewer.doc?.destroy?.();
-    Object.assign(viewer, { url: null, blob: null, doc: null, mode: null, tabUrl: null });
+    viewer.pageUrls.forEach((u) => URL.revokeObjectURL(u));
+    Object.assign(viewer, { url: null, blob: null, doc: null, mode: null, tabUrl: null, pageUrls: [] });
+    setZoom(1);
+    $('#pvZoom').hidden = true;
     const frame = $('#pvFrame');
     frame.hidden = true;
     frame.removeAttribute('src');
@@ -2269,26 +2272,130 @@
     }
   }
 
-  /* 逐頁畫到畫布上，畫一頁顯示一頁，長試卷不用等全部畫完 */
+  /* 逐頁畫成圖片，畫一頁顯示一頁，長試卷不用等全部畫完。
+     解析度抓得比螢幕高，放大兩三倍還看得清楚；畫完轉成 JPEG 圖片並釋放畫布，
+     iPhone 才不會因為畫布記憶體上限而整頁當掉。 */
   async function renderPages(doc, token) {
     const wrap = $('#pvPages');
     wrap.hidden = false;
-    const width = Math.max(320, wrap.clientWidth - 2);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    $('#pvZoom').hidden = false;
+    const css = Math.max(320, $('#pvBody').clientWidth);
+    const dpr = window.devicePixelRatio || 1;
+    const target = Math.min(1800, Math.max(1200, css * dpr * 1.6));
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
     for (let i = 1; i <= doc.numPages; i++) {
       if (token !== viewer.token) return;
       const page = await doc.getPage(i);
       const base = page.getViewport({ scale: 1 });
-      const vp = page.getViewport({ scale: (width / base.width) * dpr });
-      const canvas = document.createElement('canvas');
+      const vp = page.getViewport({ scale: target / base.width });
       canvas.width = Math.floor(vp.width);
       canvas.height = Math.floor(vp.height);
-      canvas.className = 'pv-page';
-      canvas.setAttribute('aria-label', `第 ${i} 頁`);
-      wrap.appendChild(canvas);
-      await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
       page.cleanup();
+      const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.86));
+      if (token !== viewer.token) return;
+      const url = URL.createObjectURL(blob);
+      viewer.pageUrls.push(url);
+      const img = new Image();
+      img.className = 'pv-page';
+      img.alt = `第 ${i} 頁`;
+      img.src = url;
+      img.style.aspectRatio = `${canvas.width} / ${canvas.height}`;
+      wrap.appendChild(img);
     }
+    canvas.width = canvas.height = 0;
+  }
+
+  /* ---------- 縮放：按鈕、雙指、點兩下 ----------
+     頁面寬度 = 可視寬度 × 倍率；縮放時維持畫面中心看的是同一個位置 */
+  const ZOOM_MIN = 1, ZOOM_MAX = 3;
+  function setZoom(z, cx, cy) {
+    const body = $('#pvBody');
+    const pages = $('#pvPages');
+    z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100));
+    const old = viewer.zoom || 1;
+    const rect = body.getBoundingClientRect();
+    const px = cx ?? rect.width / 2, py = cy ?? rect.height / 2;
+    const fx = (body.scrollLeft + px) / old, fy = (body.scrollTop + py) / old;
+    viewer.zoom = z;
+    pages.style.width = `${z * 100}%`;
+    pages.classList.toggle('is-zoomed', z > 1.01);
+    body.scrollLeft = fx * z - px;
+    body.scrollTop = fy * z - py;
+    const label = $('#pvZoomLabel');
+    if (label) label.textContent = `${Math.round(z * 100)}%`;
+  }
+
+  function bindZoomGestures() {
+    const body = $('#pvBody');
+    $('#pvZoomIn').addEventListener('click', () => setZoom(viewer.zoom + 0.5));
+    $('#pvZoomOut').addEventListener('click', () => setZoom(viewer.zoom - 0.5));
+    $('#pvZoomLabel').addEventListener('click', () => setZoom(1));
+
+    let pinch = null;
+    const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    body.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 2 || viewer.mode !== 'pdfjs') return;
+      const r = body.getBoundingClientRect();
+      pinch = {
+        d: dist(e.touches), z: viewer.zoom,
+        x: (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left,
+        y: (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top
+      };
+    }, { passive: true });
+    body.addEventListener('touchmove', (e) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();          // 不讓整個頁面跟著縮放
+      setZoom(pinch.z * dist(e.touches) / pinch.d, pinch.x, pinch.y);
+    }, { passive: false });
+    body.addEventListener('touchend', (e) => { if (e.touches.length < 2) pinch = null; });
+
+    // 點兩下：放大到 2 倍／縮回整頁寬
+    let lastTap = 0;
+    body.addEventListener('touchend', (e) => {
+      if (viewer.mode !== 'pdfjs' || e.changedTouches.length !== 1 || e.touches.length) return;
+      const now = Date.now();
+      if (now - lastTap < 300) {
+        const r = body.getBoundingClientRect();
+        const t = e.changedTouches[0];
+        setZoom(viewer.zoom > 1.01 ? 1 : 2, t.clientX - r.left, t.clientY - r.top);
+        lastTap = 0;
+        e.preventDefault();
+      } else {
+        lastTap = now;
+      }
+    });
+  }
+
+  /* iPhone／iPad：網頁直接下載常常沒反應（加到主畫面後更是），
+     改叫出系統分享面板，裡面有「儲存到檔案」 */
+  const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  async function downloadCurrent() {
+    if (!viewer.blob) return;
+    const name = viewer.name || 'paper.pdf';
+    if (isIOS() && navigator.canShare) {
+      const file = new File([viewer.blob], name, { type: 'application/pdf' });
+      if (navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file] });
+          return;
+        } catch (e) {
+          if (e.name === 'AbortError') return;     // 使用者自己關掉分享面板
+          console.warn(e);
+        }
+      }
+    }
+    const a = document.createElement('a');
+    a.href = viewer.url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   }
 
   /* 手機列印：把每頁轉成 A4 寬的圖片放進列印區，再叫出系統列印 */
@@ -2346,16 +2453,8 @@
       }
     });
 
-    $('#pvDownload').addEventListener('click', () => {
-      if (!viewer.url) return;
-      const a = document.createElement('a');
-      // 大考中心的檔案走伺服器下載（檔名由標頭決定，手機也穩）；自己的題本用 blob
-      a.href = viewer.tabUrl ? `${viewer.tabUrl}&dl=1` : viewer.url;
-      a.download = viewer.name || 'paper.pdf';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    });
+    $('#pvDownload').addEventListener('click', downloadCurrent);
+    bindZoomGestures();
 
     $('#pvTab').addEventListener('click', () => {
       // 大考中心的檔案走轉送網址，分頁裡的檔名比較好看；自己的題本用 blob

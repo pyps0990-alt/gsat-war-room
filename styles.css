@@ -498,9 +498,21 @@ input, select, textarea { font: inherit; color: inherit; }
 
 @media (max-width: 640px) {
   .pp-tools input[type="search"] { flex-basis: 100%; }
-  .pp-item { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 14px; }
-  .pp-main { grid-column: 1 / -1; }
-  .pp-files { justify-content: flex-start; }
+  .pp-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "main done" "files files";
+    padding: 12px 14px; gap: 9px 10px;
+  }
+  .pp-main { grid-area: main; }
+  .pp-done { grid-area: done; }
+  .pp-files {
+    grid-area: files;
+    justify-content: flex-start; flex-wrap: nowrap;
+    overflow-x: auto; scrollbar-width: none;
+    margin: 0 -14px; padding: 0 14px;
+  }
+  .pp-files::-webkit-scrollbar { display: none; }
+  .pp-file { flex-shrink: 0; }
 }
 
 /* 試卷檢視器：全螢幕 */
@@ -511,39 +523,89 @@ dialog.pv {
   border: none; border-radius: 0;
   display: none;
   background: var(--surface-2);
+  overflow: hidden;
 }
 dialog.pv[open] { display: flex; flex-direction: column; }
 .pv-bar {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-  gap: 10px 16px;
-  padding: 12px 18px;
-  padding-top: max(12px, env(safe-area-inset-top));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "top actions" "files actions";
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  padding-top: max(10px, env(safe-area-inset-top));
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
-.pv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; }
-.pv-title { font-family: var(--serif); font-weight: 700; font-size: 17px; }
-.pv-files { display: flex; flex-wrap: wrap; gap: 6px; }
-.pv-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pv-top { grid-area: top; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pv-title {
+  flex: 1; min-width: 0;
+  font-family: var(--serif); font-weight: 700; font-size: 17px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pv-close {
+  flex-shrink: 0;
+  width: 38px; height: 38px; border-radius: 50%;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); font-size: 15px; cursor: pointer;
+}
+.pv-files {
+  grid-area: files;
+  display: flex; gap: 6px;
+  overflow-x: auto; scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.pv-files::-webkit-scrollbar { display: none; }
+.pv-files .seg-btn { flex-shrink: 0; min-height: 34px; padding: 5px 14px; }
+.pv-files:empty { display: none; }
+.pv-actions { grid-area: actions; display: flex; gap: 8px; }
 .pv-body {
   position: relative;
   flex: 1; min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;     /* 縮放由程式處理，避免整頁跟著放大 */
 }
 .pv-msg { padding: 40px 20px; text-align: center; color: var(--text-2); font-size: 14.5px; }
 .pv-frame { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
 .pv-pages {
-  display: flex; flex-direction: column; align-items: center; gap: 12px;
-  padding: 14px 10px calc(24px + env(safe-area-inset-bottom));
-  max-width: 980px; margin: 0 auto;
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  width: 100%;
+  padding: 10px 10px calc(84px + env(safe-area-inset-bottom));
+  margin: 0 auto;
+  box-sizing: border-box;
 }
+.pv-pages:not(.is-zoomed) { max-width: 980px; }
 .pv-page { width: 100%; height: auto; display: block; background: #fff; box-shadow: var(--shadow-m); }
+
+.pv-zoom {
+  position: absolute;
+  right: 16px; bottom: calc(16px + env(safe-area-inset-bottom));
+  display: flex; align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  box-shadow: var(--shadow-l);
+  overflow: hidden;
+}
+.pv-zoom[hidden] { display: none; }
+.pv-zoom button {
+  border: none; background: none; color: var(--text);
+  min-width: 46px; height: 44px; font-size: 19px; cursor: pointer;
+}
+.pv-zoom #pvZoomLabel { font-size: 13px; min-width: 58px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
 @media (max-width: 640px) {
-  .pv-bar { padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top)); }
-  .pv-actions { width: 100%; }
+  .pv-bar {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "top" "files" "actions";
+    padding: 8px 12px;
+    padding-top: max(8px, env(safe-area-inset-top));
+    gap: 8px;
+  }
   .pv-actions .btn { flex: 1; padding-left: 6px; padding-right: 6px; }
-  .pv-pages { padding-left: 6px; padding-right: 6px; gap: 8px; }
+  .pv-pages { padding-left: 4px; padding-right: 4px; gap: 6px; }
 }
 
 /* 列印試卷：只印 #printPaper 的頁面圖片 */
