@@ -2151,7 +2151,7 @@
   }
 
   /* ---------- 檢視器 ---------- */
-  const viewer = { token: 0, url: null, blob: null, name: '', tabUrl: null, mode: null, doc: null, zoom: 1, pageUrls: [] };
+  const viewer = { token: 0, url: null, blob: null, name: '', tabUrl: null, srcUrl: null, mode: null, doc: null, zoom: 1, pageUrls: [] };
 
   // 桌機瀏覽器有內建 PDF 檢視器，直接嵌入最清楚、列印也最完整；
   // 手機（尤其 Android）嵌入 PDF 只會變成下載，改用 PDF.js 自己畫
@@ -2174,7 +2174,7 @@
     if (viewer.url) URL.revokeObjectURL(viewer.url);
     viewer.doc?.destroy?.();
     viewer.pageUrls.forEach((u) => URL.revokeObjectURL(u));
-    Object.assign(viewer, { url: null, blob: null, doc: null, mode: null, tabUrl: null, pageUrls: [] });
+    Object.assign(viewer, { url: null, blob: null, doc: null, mode: null, tabUrl: null, srcUrl: null, pageUrls: [] });
     setZoom(1);
     $('#pvZoom').hidden = true;
     const frame = $('#pvFrame');
@@ -2227,6 +2227,7 @@
         blob = await fetchCeec(f.url);
         viewer.name = paperFileName(f.url);
         viewer.tabUrl = `/api/paper?u=${encodeURIComponent(f.url)}`;
+        viewer.srcUrl = f.url;
       }
     } catch (e) {
       if (token !== viewer.token) return;
@@ -2375,31 +2376,42 @@
   const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
+  // 加到主畫面的 App：開本站網址會在 App 裡全螢幕顯示、沒有任何按鈕也回不去。
+  // 開「外部」網址（大考中心原檔）時 iOS 會跳出內建 Safari 視窗，
+  // 有「完成」可以回來、有分享鈕可以「儲存到檔案」
+  const isStandalone = () => navigator.standalone === true ||
+    window.matchMedia('(display-mode: standalone)').matches;
+
+  /* 自己的題本：用分享面板存檔，不離開 App */
+  async function shareBlob(name) {
+    if (!navigator.canShare) return false;
+    const file = new File([viewer.blob], name, { type: 'application/pdf' });
+    if (!navigator.canShare({ files: [file] })) return false;
+    toast('在選單下方點「儲存到檔案」');
+    try {
+      await navigator.share({ files: [file] });
+    } catch (e) {
+      if (e.name !== 'AbortError') { console.warn(e); return false; }
+    }
+    return true;
+  }
+
   async function downloadCurrent() {
     if (!viewer.blob) return;
     const name = viewer.name || 'paper.pdf';
     if (isIOS()) {
-      // 大考中心的檔案：走 Safari 正規下載（伺服器標頭指定為附件），
-      // 會問「要下載嗎？」，存進「檔案」App 的「下載項目」
+      if (viewer.srcUrl && isStandalone()) {
+        window.open(viewer.srcUrl, '_blank');
+        toast('在跳出的視窗點分享鈕 →「儲存到檔案」，按「完成」回來');
+        return;
+      }
+      // 一般 Safari：走正規下載，存進「檔案」App 的「下載項目」
       if (viewer.tabUrl) {
         window.open(`${viewer.tabUrl}&dl=1`, '_blank');
         toast('下載後到「檔案」App →「下載項目」就找得到');
         return;
       }
-      // 自己的題本沒有伺服器網址，用分享面板存檔
-      if (navigator.canShare) {
-        const file = new File([viewer.blob], name, { type: 'application/pdf' });
-        if (navigator.canShare({ files: [file] })) {
-          toast('在選單下方點「儲存到檔案」');
-          try {
-            await navigator.share({ files: [file] });
-            return;
-          } catch (e) {
-            if (e.name === 'AbortError') return;
-            console.warn(e);
-          }
-        }
-      }
+      if (await shareBlob(name)) return;
     }
     const a = document.createElement('a');
     a.href = viewer.url;
@@ -2476,6 +2488,12 @@
 
     $('#pvTab').addEventListener('click', () => {
       // 大考中心的檔案走轉送網址，分頁裡的檔名比較好看；自己的題本用 blob
+      if (isIOS() && isStandalone()) {
+        // App 模式下開本站網址會被困住，只能開大考中心原檔；自己的題本改用分享面板
+        if (viewer.srcUrl) window.open(viewer.srcUrl, '_blank');
+        else shareBlob(viewer.name || 'paper.pdf');
+        return;
+      }
       const href = viewer.tabUrl || viewer.url;
       if (href) window.open(href, '_blank', 'noopener');
     });
