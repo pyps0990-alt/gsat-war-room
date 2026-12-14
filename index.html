@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=28">
+<link rel="stylesheet" href="./styles.css?v=29">
 <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png">
 <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
@@ -588,6 +588,27 @@
   <img id="lightboxImg" alt="題目圖片">
 </dialog>
 
+<!-- 從雲端硬碟選題本 -->
+<dialog id="driveDialog" class="dd" aria-labelledby="ddTitle">
+  <h2 id="ddTitle">從雲端硬碟選題本</h2>
+  <p class="dialog-note">只列出 PDF，最近改過的在最上面。可以一次勾選多份。</p>
+  <form class="dd-search" id="ddSearch">
+    <input type="search" id="ddQuery" placeholder="搜尋檔名，例如 北模、數學" aria-label="搜尋雲端硬碟檔名">
+    <button class="btn btn-ghost btn-sm" type="submit">搜尋</button>
+  </form>
+  <div class="dd-auth" id="ddAuth" hidden>
+    <p>需要你同意讓戰情室「查看」雲端硬碟裡的檔案。只會讀取，不會修改或刪除任何東西。</p>
+    <button class="btn btn-primary btn-sm" type="button" id="ddAuthBtn">授權 Google 雲端硬碟</button>
+  </div>
+  <ul class="dd-list" id="ddList"></ul>
+  <p class="dd-msg" id="ddMsg" hidden></p>
+  <button class="link-btn dd-more" type="button" id="ddMore" hidden>載入更多</button>
+  <div class="dialog-actions">
+    <button class="btn btn-ghost btn-sm" type="button" data-close>取消</button>
+    <button class="btn btn-primary btn-sm" type="button" id="ddAdd" disabled>加入</button>
+  </div>
+</dialog>
+
 <!-- 試卷檢視 -->
 <dialog id="paperViewer" class="pv" aria-labelledby="pvTitle">
   <div class="pv-bar">
@@ -644,8 +665,8 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="./app.js?v=28"></script>
-<script src="./google.js?v=28"></script>
-<script type="module" src="./firebase.js?v=28"></script>
+<script src="./app.js?v=29"></script>
+<script src="./google.js?v=29"></script>
+<script type="module" src="./firebase.js?v=29"></script>
 </body>
 </html>

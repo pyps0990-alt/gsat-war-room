@@ -2139,6 +2139,9 @@
       try {
         blob = await window.googleAuth.downloadDriveFile(m.driveId);
       } catch (e) {
+        if (e.needAuth) {
+          throw new Error('Google 授權已過期。到「我的題本」按「從雲端硬碟選取」→「授權」後再開一次。');
+        }
         if (e.status === 404 || e.status === 403) {
           throw new Error('雲端硬碟拒絕存取。可能檔案已刪除，或換了 Google 帳號；移除後重新選取一次。');
         }
@@ -2503,32 +2506,108 @@
     $('#ppSearch').value = '';
   }
 
-  async function addFromDrive() {
-    if (!window.googleAuth?.pickPdfs) { toast('Google 元件還沒載入，稍後再試。'); return; }
-    let picked;
+  /* ---------- 雲端硬碟選檔 ----------
+     不用 Google Picker（iPhone 會因為第三方 Cookie 被擋），自己列出 PDF */
+  const drive = { files: [], next: '', query: '', picked: new Map(), loading: false };
+
+  function addFromDrive() {
+    if (!window.googleAuth?.listPdfs) { toast('Google 元件還沒載入，稍後再試。'); return; }
+    drive.picked.clear();
+    drive.query = '';
+    $('#ddQuery').value = '';
+    renderDrivePick();
+    $('#driveDialog').showModal();
+    loadDriveFiles(true);
+  }
+
+  async function loadDriveFiles(reset) {
+    if (drive.loading) return;
+    drive.loading = true;
+    if (reset) { drive.files = []; drive.next = ''; }
+    const msg = $('#ddMsg');
+    $('#ddAuth').hidden = true;
+    msg.hidden = false;
+    msg.textContent = '讀取雲端硬碟中…';
     try {
-      picked = await window.googleAuth.pickPdfs();
+      const r = await window.googleAuth.listPdfs({ query: drive.query, pageToken: drive.next });
+      drive.files.push(...(r.files || []));
+      drive.next = r.nextPageToken || '';
+      msg.hidden = drive.files.length > 0;
+      msg.textContent = drive.query ? '找不到檔名符合的 PDF。' : '雲端硬碟裡沒有 PDF。';
     } catch (e) {
-      console.error(e);
-      toast(/popup|closed|access_denied/i.test(String(e?.message || e))
-        ? '需要先完成 Google 授權才能選雲端硬碟的檔案。'
-        : '雲端硬碟選擇器開不起來，確認已在設定頁登入 Google。');
-      return;
+      if (e.needAuth) {
+        msg.hidden = true;
+        $('#ddAuth').hidden = false;
+      } else {
+        console.error(e);
+        msg.textContent = '讀不到雲端硬碟，確認網路後再試一次。';
+      }
+    } finally {
+      drive.loading = false;
+      renderDrivePick();
     }
-    if (!picked.length) return;
+  }
+
+  function renderDrivePick() {
     const have = new Set(store.data.myPapers.filter((m) => m.driveId).map((m) => m.driveId));
-    let added = 0;
-    for (const f of picked) {
-      if (have.has(f.id)) continue;
-      store.data.myPapers.unshift({
-        id: uid(), source: 'drive', driveId: f.id, name: f.name.replace(/\.pdf$/i, ''),
-        subject: guessSubject(f.name), addedAt: today()
-      });
-      added++;
-    }
-    showAllMine();
-    save();
-    toast(added ? `加入 ${added} 份題本` : '選的題本都已經在清單裡了');
+    $('#ddList').innerHTML = drive.files.map((f) => {
+      const added = have.has(f.id);
+      const when = f.modifiedTime ? fmtDate(iso(f.modifiedTime)) : '';
+      const mb = f.size ? `${(Number(f.size) / 1048576).toFixed(1)} MB` : '';
+      return `
+        <li>
+          <label class="dd-item${added ? ' is-added' : ''}">
+            <input type="checkbox" data-dd="${esc(f.id)}" ${added ? 'disabled checked' : drive.picked.has(f.id) ? 'checked' : ''}>
+            <span class="dd-name">${esc(f.name.replace(/\.pdf$/i, ''))}</span>
+            <span class="dd-meta">${added ? '已加入' : [when, mb].filter(Boolean).join('・')}</span>
+          </label>
+        </li>`;
+    }).join('');
+    $('#ddMore').hidden = !drive.next;
+    const n = drive.picked.size;
+    $('#ddAdd').disabled = n === 0;
+    $('#ddAdd').textContent = n ? `加入 ${n} 份` : '加入';
+  }
+
+  function bindDrivePick() {
+    $('#ddSearch').addEventListener('submit', (e) => {
+      e.preventDefault();
+      drive.query = $('#ddQuery').value;
+      loadDriveFiles(true);
+    });
+    $('#ddMore').addEventListener('click', () => loadDriveFiles(false));
+    $('#ddList').addEventListener('change', (e) => {
+      const cb = e.target.closest('[data-dd]');
+      if (!cb) return;
+      const f = drive.files.find((x) => x.id === cb.dataset.dd);
+      if (!f) return;
+      if (cb.checked) drive.picked.set(f.id, f);
+      else drive.picked.delete(f.id);
+      renderDrivePick();
+    });
+    // 授權會跳出 Google 視窗，必須在點擊當下呼叫
+    $('#ddAuthBtn').addEventListener('click', async () => {
+      try {
+        await window.googleAuth.authorizeDrive();
+        loadDriveFiles(true);
+      } catch (e) {
+        console.error(e);
+        toast(/popup|closed/i.test(e.message) ? '授權視窗被關掉了，再按一次試試。' : `授權沒有完成：${e.message}`);
+      }
+    });
+    $('#ddAdd').addEventListener('click', () => {
+      const picked = [...drive.picked.values()];
+      for (const f of picked) {
+        store.data.myPapers.unshift({
+          id: uid(), source: 'drive', driveId: f.id, name: f.name.replace(/\.pdf$/i, ''),
+          subject: guessSubject(f.name), addedAt: today()
+        });
+      }
+      $('#driveDialog').close();
+      showAllMine();
+      save();
+      toast(`加入 ${picked.length} 份題本`);
+    });
   }
 
   async function addFromDevice(files) {
@@ -2623,6 +2702,7 @@
     });
 
     bindViewer();
+    bindDrivePick();
     renderPapers();
     loadCatalog();
   }

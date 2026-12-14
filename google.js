@@ -5,10 +5,11 @@
    要到 drive.file 權限），這裡只負責：
    - 保管那組存取權杖，過期時用 GIS 靜默換發
    - 用 Gmail API 把兌換證書寄給使用者自己
-   - 題目分頁：用 Google Picker 從雲端硬碟挑 PDF、下載內容
+   - 題目分頁：列出雲端硬碟裡的 PDF 讓使用者挑選、下載內容
 
-   drive.file 只能碰這個 app 建立或「使用者用 Picker 選過」的檔案，
-   所以挑題本一定要經過 Picker，不能自己列出雲端硬碟。
+   不用 Google Picker：Picker 是嵌在頁面裡的 Google 網頁，需要第三方
+   Cookie，iPhone 的 Safari／主畫面 App 會擋掉而顯示「無法存取你的
+   Google 帳戶」。改用 drive.readonly 自己列檔案，全部是一般 API 呼叫。
 
    資料備份已改由 Firestore 負責，不再需要 Drive 備份檔。
    ============================================================ */
@@ -19,18 +20,16 @@
 
   const SCOPES = [
     'https://www.googleapis.com/auth/gmail.send',
-    'https://www.googleapis.com/auth/drive.file'
+    'https://www.googleapis.com/auth/drive.file',
+    'https://www.googleapis.com/auth/drive.readonly'   // 題目分頁：讀取雲端硬碟裡的題本
   ].join(' ');
-
-  // Picker 需要同一個 Google Cloud 專案的 API 金鑰（沿用 Firebase 網頁金鑰，
-  // 本來就公開在前端），以及專案編號（用戶端 ID 的開頭那段數字）
-  const PICKER_API_KEY = 'AIzaSyChkaZIWEygbaR7rCpOAuIu2MjA5FfWnfU';
-  const APP_ID = CLIENT_ID.split('-')[0];
+  const DRIVE_READ = 'https://www.googleapis.com/auth/drive.readonly';
 
   const TOKEN_KEY = 'gsat-google-token';
 
   let token = null;         // { access_token, expires_at }
   let tokenClient = null;
+  let onTokenError = () => {};
 
   /* ---------- 小工具 ---------- */
   const b64 = (str) => {
@@ -68,7 +67,9 @@
     tokenClient = window.google.accounts.oauth2.initTokenClient({
       client_id: CLIENT_ID,
       scope: SCOPES,
-      callback: () => {}
+      callback: () => {},
+      // 使用者關掉授權視窗等錯誤；由當下的呼叫者指定處理方式
+      error_callback: (err) => onTokenError(err)
     });
   }
 
@@ -121,74 +122,63 @@
     return true;
   }
 
-  /* ---------- Drive：挑題本、下載題本 ---------- */
-  let pickerLoad = null;
-  function loadPicker() {
-    if (pickerLoad) return pickerLoad;
-    pickerLoad = new Promise((resolve, reject) => {
-      const ready = () => window.gapi.load('picker', {
-        callback: resolve,
-        onerror: () => reject(new Error('Google Picker 載入失敗'))
-      });
-      if (window.gapi?.load) { ready(); return; }
-      const s = document.createElement('script');
-      s.src = 'https://apis.google.com/js/api.js';
-      s.onload = ready;
-      s.onerror = () => reject(new Error('Google Picker 載入失敗'));
-      document.head.appendChild(s);
-    }).catch((e) => { pickerLoad = null; throw e; });
-    return pickerLoad;
+  /* ---------- Drive：列出題本、下載題本 ---------- */
+
+  /* 要求雲端硬碟讀取權限。會跳出 Google 授權視窗，所以只能在點擊當下呼叫。 */
+  function authorizeDrive() {
+    return new Promise((resolve, reject) => {
+      initClient();
+      if (!tokenClient) { reject(new Error('Google 登入元件尚未載入，稍後再試')); return; }
+      tokenClient.callback = (res) => {
+        if (res.error) { reject(new Error(res.error)); return; }
+        if (!window.google.accounts.oauth2.hasGrantedAnyScope(res, DRIVE_READ)) {
+          reject(new Error('沒有勾選「查看雲端硬碟檔案」的權限'));
+          return;
+        }
+        adoptToken(res.access_token, res.expires_in);
+        resolve(token);
+      };
+      onTokenError = (err) => reject(new Error(err?.type || 'popup_closed'));
+      tokenClient.requestAccessToken({ prompt: '', include_granted_scopes: true });
+    });
   }
 
-  /* 開啟 Picker，回傳選到的 PDF：[{ id, name }]；取消回傳空陣列 */
-  async function pickPdfs() {
-    // 先拿權杖：需要跳授權視窗時，這一步要緊接在使用者點擊之後才不會被擋
-    const [at] = await Promise.all([ensureToken(), loadPicker()]);
-    const P = window.google.picker;
-    return new Promise((resolve) => {
-      const mine = new P.DocsView(P.ViewId.DOCS)
-        .setMimeTypes('application/pdf')
-        .setIncludeFolders(true)
-        .setMode(P.DocsViewMode.LIST);
-      const shared = new P.DocsView(P.ViewId.DOCS)
-        .setMimeTypes('application/pdf')
-        .setEnableDrives(true)
-        .setIncludeFolders(true)
-        .setMode(P.DocsViewMode.LIST);
-      new P.PickerBuilder()
-        .setTitle('選擇題本（PDF）')
-        .setLocale('zh-TW')
-        .addView(mine)
-        .addView(shared)
-        .enableFeature(P.Feature.MULTISELECT_ENABLED)
-        .enableFeature(P.Feature.SUPPORT_DRIVES)
-        .setOAuthToken(at)
-        .setDeveloperKey(PICKER_API_KEY)
-        .setAppId(APP_ID)
-        .setCallback((data) => {
-          if (data.action === P.Action.PICKED) {
-            resolve((data.docs || []).map((d) => ({ id: d.id, name: d.name })));
-          } else if (data.action === P.Action.CANCEL) {
-            resolve([]);
-          }
-        })
-        .build()
-        .setVisible(true);
+  /* 列出 PDF。沒有權杖或權限不足時丟出 needAuth，畫面改顯示授權按鈕。 */
+  async function listPdfs({ query = '', pageToken = '' } = {}) {
+    if (!isSignedIn()) { const e = new Error('需要授權'); e.needAuth = true; throw e; }
+    const q = ["mimeType='application/pdf'", 'trashed=false'];
+    const term = query.trim().replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    if (term) q.push(`name contains '${term}'`);
+    const params = new URLSearchParams({
+      q: q.join(' and '),
+      orderBy: 'modifiedTime desc',
+      pageSize: '40',
+      fields: 'nextPageToken,files(id,name,modifiedTime,size)',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true'
     });
+    if (pageToken) params.set('pageToken', pageToken);
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`,
+      { headers: { Authorization: `Bearer ${token.access_token}` } });
+    if (res.status === 401 || res.status === 403) {
+      const e = new Error(`Drive ${res.status}`);
+      e.needAuth = true;
+      throw e;
+    }
+    if (!res.ok) throw new Error(`Drive ${res.status}`);
+    return res.json();
   }
 
   async function downloadDriveFile(id) {
     const get = (at) => fetch(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`,
       { headers: { Authorization: `Bearer ${at}` } });
-    let res = await get(await ensureToken());
-    if (res.status === 401) {           // 權杖剛好過期：換一組再試一次
-      await refresh();
-      res = await get(token.access_token);
-    }
+    if (!isSignedIn()) { const e = new Error('需要授權'); e.status = 401; e.needAuth = true; throw e; }
+    const res = await get(token.access_token);
     if (!res.ok) {
       const err = new Error(`Drive ${res.status}`);
       err.status = res.status;
+      err.needAuth = res.status === 401;
       throw err;
     }
     return res.blob();
@@ -207,7 +197,7 @@
     token = loadToken();
   }
 
-  window.googleAuth = { isSignedIn, adoptToken, signOut, sendMail, pickPdfs, downloadDriveFile, configured: !!CLIENT_ID };
+  window.googleAuth = { isSignedIn, adoptToken, signOut, sendMail, authorizeDrive, listPdfs, downloadDriveFile, configured: !!CLIENT_ID };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
   else mount();

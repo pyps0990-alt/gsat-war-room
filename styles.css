@@ -515,6 +515,32 @@ input, select, textarea { font: inherit; color: inherit; }
   .pp-file { flex-shrink: 0; }
 }
 
+/* 雲端硬碟選檔 */
+dialog.dd { width: min(560px, calc(100% - 24px)); max-height: calc(100dvh - 40px); }
+dialog.dd[open] { display: flex; flex-direction: column; }
+.dd-search { display: flex; gap: 8px; margin-bottom: 12px; }
+.dd-search input { flex: 1; min-width: 0; }
+.dd-auth {
+  padding: 14px; margin-bottom: 12px;
+  border: 1px solid var(--border); border-radius: var(--r-m);
+  background: var(--surface-2);
+  font-size: 13.5px; line-height: 1.6; color: var(--text-2);
+  display: flex; flex-direction: column; gap: 10px; align-items: flex-start;
+}
+.dd-list { flex: 1; min-height: 80px; overflow-y: auto; margin: 0 -8px; overscroll-behavior: contain; }
+.dd-item {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px;
+  align-items: center;
+  padding: 10px 8px; border-radius: 10px; cursor: pointer;
+}
+.dd-item:hover { background: var(--surface-2); }
+.dd-item input { grid-row: span 2; width: 20px; height: 20px; accent-color: var(--primary); }
+.dd-name { font-size: 14.5px; overflow-wrap: anywhere; }
+.dd-meta { font-size: 12px; color: var(--text-2); }
+.dd-item.is-added { opacity: .55; cursor: default; }
+.dd-msg { padding: 18px 4px; text-align: center; color: var(--text-2); font-size: 13.5px; }
+.dd-more { margin: 6px auto 0; display: block; }
+
 /* 試卷檢視器：全螢幕 */
 dialog.pv {
   width: 100vw; height: 100dvh;

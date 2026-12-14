@@ -139,6 +139,8 @@
     const provider = new fb.GoogleAuthProvider();
     // 順便要 Drive 權限，錯題圖片才能存到使用者自己的雲端硬碟
     provider.addScope('https://www.googleapis.com/auth/drive.file');
+    // 題目分頁要列出雲端硬碟裡的題本 PDF（唯讀）
+    provider.addScope('https://www.googleapis.com/auth/drive.readonly');
     provider.setCustomParameters({ prompt: 'select_account' });
 
     const result = await fb.signInWithPopup(auth, provider);
