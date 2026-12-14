@@ -608,14 +608,23 @@ dialog.pv[open] { display: flex; flex-direction: column; }
   .pv-pages { padding-left: 4px; padding-right: 4px; gap: 6px; }
 }
 
-/* 列印試卷：只印 #printPaper 的頁面圖片 */
+/* 列印試卷：只印 #printPaper，一頁紙放一頁試卷。
+   圖片同時限制寬和高（用公釐），各家瀏覽器頁首頁尾留白不同也不會溢到下一頁，
+   溢出的那一小截正是「多出空白頁」的原因 */
 .print-paper { display: none; }
 @media print {
+  @page { size: A4; margin: 10mm; }
+  html { zoom: 1 !important; }
   body.is-printing-paper > *:not(#printPaper) { display: none !important; }
+  body.is-printing-paper { background: #fff !important; padding: 0 !important; margin: 0 !important; min-height: 0 !important; }
   body.is-printing-paper #printPaper { display: block; }
-  body.is-printing-paper { background: #fff !important; padding: 0 !important; margin: 0 !important; zoom: 1 !important; }
-  #printPaper img { display: block; width: 100%; height: auto; break-after: page; page-break-after: always; }
-  #printPaper img:last-child { break-after: auto; page-break-after: auto; }
+  .print-sheet {
+    display: flex; align-items: center; justify-content: center;
+    break-inside: avoid; page-break-inside: avoid;
+    break-after: page; page-break-after: always;
+  }
+  .print-sheet:last-child { break-after: auto; page-break-after: auto; }
+  .print-sheet img { display: block; width: auto; height: auto; max-width: 100%; max-height: 250mm; }
 }
 
 /* ---------- 連續天數 / 點數 ---------- */

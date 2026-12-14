@@ -2378,15 +2378,26 @@
   async function downloadCurrent() {
     if (!viewer.blob) return;
     const name = viewer.name || 'paper.pdf';
-    if (isIOS() && navigator.canShare) {
-      const file = new File([viewer.blob], name, { type: 'application/pdf' });
-      if (navigator.canShare({ files: [file] })) {
-        try {
-          await navigator.share({ files: [file] });
-          return;
-        } catch (e) {
-          if (e.name === 'AbortError') return;     // 使用者自己關掉分享面板
-          console.warn(e);
+    if (isIOS()) {
+      // 大考中心的檔案：走 Safari 正規下載（伺服器標頭指定為附件），
+      // 會問「要下載嗎？」，存進「檔案」App 的「下載項目」
+      if (viewer.tabUrl) {
+        window.open(`${viewer.tabUrl}&dl=1`, '_blank');
+        toast('下載後到「檔案」App →「下載項目」就找得到');
+        return;
+      }
+      // 自己的題本沒有伺服器網址，用分享面板存檔
+      if (navigator.canShare) {
+        const file = new File([viewer.blob], name, { type: 'application/pdf' });
+        if (navigator.canShare({ files: [file] })) {
+          toast('在選單下方點「儲存到檔案」');
+          try {
+            await navigator.share({ files: [file] });
+            return;
+          } catch (e) {
+            if (e.name === 'AbortError') return;
+            console.warn(e);
+          }
         }
       }
     }
@@ -2416,14 +2427,21 @@
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvasContext: ctx, viewport: vp }).promise;
       page.cleanup();
+      const sheet = document.createElement('div');
+      sheet.className = 'print-sheet';
       const img = new Image();
       img.src = canvas.toDataURL('image/jpeg', 0.9);
       img.alt = '';
-      out.appendChild(img);
+      sheet.appendChild(img);
+      out.appendChild(sheet);
     }
     await Promise.all([...out.querySelectorAll('img')].map((im) => im.decode().catch(() => {})));
+    // 設定裡的「顯示大小」會放大整頁，列印時先拿掉，否則圖會超出紙張
+    const zoom = document.documentElement.style.zoom;
+    document.documentElement.style.zoom = '';
     document.body.classList.add('is-printing-paper');
     const done = () => {
+      document.documentElement.style.zoom = zoom;
       document.body.classList.remove('is-printing-paper');
       out.innerHTML = '';
       window.removeEventListener('afterprint', done);
