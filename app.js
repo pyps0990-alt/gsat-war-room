@@ -2182,6 +2182,7 @@
     frame.removeAttribute('src');
     $('#pvPages').hidden = true;
     $('#pvPages').innerHTML = '';
+    $('#printPaper').innerHTML = '';
     ['#pvPrint', '#pvDownload', '#pvTab'].forEach((s) => { $(s).disabled = true; });
   }
 
@@ -2264,8 +2265,10 @@
       if (token !== viewer.token) { doc.destroy(); return; }
       viewer.doc = doc;
       viewerMsg('');
-      $('#pvPrint').disabled = false;
+      // 主畫面 App 的列印走原檔，不用等；其他情況等列印頁準備好才開放
+      if (isIOS() && isStandalone()) $('#pvPrint').disabled = false;
       await renderPages(doc, token);
+      if (token === viewer.token) $('#pvPrint').disabled = false;
     } catch (e) {
       if (token !== viewer.token) return;
       console.error(e);
@@ -2306,6 +2309,15 @@
       img.src = url;
       img.style.aspectRatio = `${canvas.width} / ${canvas.height}`;
       wrap.appendChild(img);
+      // 同一張圖也放進列印區：按「列印」時不用再等，才能在點擊當下叫出列印
+      //（iPhone 規定列印要緊接在點擊之後，拖幾秒就會被擋）
+      const sheet = document.createElement('div');
+      sheet.className = 'print-sheet';
+      const pimg = new Image();
+      pimg.src = url;
+      pimg.alt = '';
+      sheet.appendChild(pimg);
+      $('#printPaper').appendChild(sheet);
     }
     canvas.width = canvas.height = 0;
   }
@@ -2383,11 +2395,11 @@
     window.matchMedia('(display-mode: standalone)').matches;
 
   /* 自己的題本：用分享面板存檔，不離開 App */
-  async function shareBlob(name) {
+  async function shareBlob(name, hint = '在選單下方點「儲存到檔案」') {
     if (!navigator.canShare) return false;
     const file = new File([viewer.blob], name, { type: 'application/pdf' });
     if (!navigator.canShare({ files: [file] })) return false;
-    toast('在選單下方點「儲存到檔案」');
+    toast(hint);
     try {
       await navigator.share({ files: [file] });
     } catch (e) {
@@ -2421,33 +2433,8 @@
     a.remove();
   }
 
-  /* 手機列印：把每頁轉成 A4 寬的圖片放進列印區，再叫出系統列印 */
-  async function printViaImages() {
-    const doc = viewer.doc;
-    const out = $('#printPaper');
-    out.innerHTML = '';
-    toast('準備列印中…');
-    for (let i = 1; i <= doc.numPages; i++) {
-      const page = await doc.getPage(i);
-      const base = page.getViewport({ scale: 1 });
-      const vp = page.getViewport({ scale: 1654 / base.width });   // 約 200 dpi 的 A4 寬
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.floor(vp.width);
-      canvas.height = Math.floor(vp.height);
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      await page.render({ canvasContext: ctx, viewport: vp }).promise;
-      page.cleanup();
-      const sheet = document.createElement('div');
-      sheet.className = 'print-sheet';
-      const img = new Image();
-      img.src = canvas.toDataURL('image/jpeg', 0.9);
-      img.alt = '';
-      sheet.appendChild(img);
-      out.appendChild(sheet);
-    }
-    await Promise.all([...out.querySelectorAll('img')].map((im) => im.decode().catch(() => {})));
+  /* 手機列印：列印區已經放好每頁圖片，這裡只切換列印模式並同步叫出列印 */
+  function printPrepared() {
     // 設定裡的「顯示大小」會放大整頁，列印時先拿掉，否則圖會超出紙張
     const zoom = document.documentElement.style.zoom;
     document.documentElement.style.zoom = '';
@@ -2455,12 +2442,11 @@
     const done = () => {
       document.documentElement.style.zoom = zoom;
       document.body.classList.remove('is-printing-paper');
-      out.innerHTML = '';
       window.removeEventListener('afterprint', done);
     };
     window.addEventListener('afterprint', done);
     window.print();
-    // 有些行動瀏覽器不送 afterprint，保險起見延後清掉
+    // 有些行動瀏覽器不送 afterprint，保險起見延後還原
     setTimeout(() => { if (document.body.classList.contains('is-printing-paper')) done(); }, 60000);
   }
 
@@ -2468,14 +2454,24 @@
     const dlg = $('#paperViewer');
     dlg.addEventListener('close', resetViewer);
 
-    $('#pvPrint').addEventListener('click', async () => {
+    $('#pvPrint').addEventListener('click', () => {
       try {
+        if (isIOS() && isStandalone()) {
+          // 主畫面 App 不支援網頁列印：開原檔，用分享鈕裡的「列印」
+          if (viewer.srcUrl) {
+            window.open(viewer.srcUrl, '_blank');
+            toast('在跳出的視窗點分享鈕 →「列印」');
+          } else {
+            shareBlob(viewer.name || 'paper.pdf', '在選單下方點「列印」');
+          }
+          return;
+        }
         if (viewer.mode === 'native') {
           const w = $('#pvFrame').contentWindow;
           w.focus();
           w.print();
-        } else if (viewer.doc) {
-          await printViaImages();
+        } else if ($('#printPaper').children.length) {
+          printPrepared();
         }
       } catch (e) {
         console.error(e);
