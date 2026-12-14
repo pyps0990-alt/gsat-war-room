@@ -163,6 +163,14 @@
       }
       if (!Array.isArray(this.data.events)) this.data.events = [];
 
+      // 之前帶入的學測只有日期（等大考中心公告），換成正式節次
+      const gi = this.data.examPlan.findIndex((x) => x.name === GSAT_EXAM.name &&
+        x.days.some((d) => d.slots.some((sl) => sl.subject === '各節時間依大考中心公告')));
+      if (gi >= 0) {
+        this.data.examPlan[gi] = JSON.parse(JSON.stringify(GSAT_EXAM));
+        this.save();
+      }
+
       return this.data;
     },
     save() {
@@ -813,8 +821,26 @@
     { name: '大學術科考試（美術組）', date: '2027-01-29', kind: '考試' }
   ];
 
-  /* 三次模擬考的節次表，取自模擬考日程表。
-     學測本身只列日期，因為各節時間要以大考中心公告為準。 */
+  /* 三次模擬考的節次表，取自模擬考日程表；學測節次取自大考中心 116 學測考試時間表。 */
+  const GSAT_EXAM = {
+    name: '大學學科能力測驗',
+    note: '每節開考前 5 分鐘預備鈴，持應試有效證件正本入場；開考 20 分鐘後截止入場，60 分鐘後才可離場。',
+    days: [
+      { date: '2027-01-22', slots: [
+        { time: '09:20–11:00', subject: '數學A' },
+        { time: '12:50–14:40', subject: '自然' }
+      ] },
+      { date: '2027-01-23', slots: [
+        { time: '09:20–11:00', subject: '英文' },
+        { time: '12:50–14:20', subject: '國文（一）國綜' },
+        { time: '15:20–16:50', subject: '國文（二）國寫' }
+      ] },
+      { date: '2027-01-24', slots: [
+        { time: '09:20–11:00', subject: '數學B' },
+        { time: '12:50–14:40', subject: '社會' }
+      ] }
+    ]
+  };
   const EXAM_PLAN_SEED = [
     {
       name: '第一次學測模擬考',
@@ -864,14 +890,7 @@
         ] }
       ]
     },
-    {
-      name: '大學學科能力測驗',
-      days: [
-        { date: '2027-01-22', slots: [{ time: '', subject: '各節時間依大考中心公告' }] },
-        { date: '2027-01-23', slots: [{ time: '', subject: '' }] },
-        { date: '2027-01-24', slots: [{ time: '', subject: '' }] }
-      ]
-    }
+    GSAT_EXAM
   ];
 
   /* 各次模擬考的考試範圍 */
@@ -954,6 +973,7 @@
                   </li>` : '').join('')}</ul>
               </div>`).join('')}
           </div>
+          ${ex.note ? `<p class="plan-rule">${esc(ex.note)}</p>` : ''}
           ${scope ? `
             <details class="plan-scope">
               <summary>考試範圍</summary>
