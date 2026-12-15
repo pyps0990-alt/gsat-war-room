@@ -1,0 +1,9 @@
+{
+  "name": "gsat-war-room",
+  "private": true,
+  "description": "學測戰情室：靜態網頁＋ api/ 下的 Vercel Functions",
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0"
+  }
+}

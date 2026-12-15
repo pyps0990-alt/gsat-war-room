@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=32">
+<link rel="stylesheet" href="./styles.css?v=33">
 <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png">
 <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
@@ -328,10 +328,31 @@
       <div class="card-head">
         <h2 id="mkTitle">錯題本</h2>
         <div class="head-actions">
-          <button class="btn btn-primary btn-sm" type="button" id="practiceStart">錯題練習</button>
           <button class="btn btn-ghost btn-sm" type="button" id="quizToggle" aria-pressed="false">自測模式</button>
           <button class="btn btn-ghost btn-sm" type="button" id="printBtn">匯出複習卷</button>
         </div>
+      </div>
+
+      <div class="ai-panel" id="aiPanel">
+        <div class="ai-panel-head">
+          <span class="ai-spark" aria-hidden="true">✦</span>
+          <div class="ai-panel-text">
+            <p class="ai-panel-title">AI 學習助手</p>
+            <p class="ai-panel-sub" id="aiPanelSub">收錄錯題後，AI 會幫你解題、找錯點、出類題。</p>
+          </div>
+          <label class="ai-engine">
+            <span>模型</span>
+            <select id="aiEngine" aria-label="AI 模型"></select>
+          </label>
+        </div>
+        <div class="ai-panel-actions">
+          <button class="btn btn-ai" type="button" id="practiceStart">✦ 開始錯題練習</button>
+          <button class="btn btn-ghost" type="button" id="aiSolveNext">AI 解析下一題</button>
+        </div>
+        <ul class="ai-panel-how">
+          <li><b>AI 解析</b>：寫下你當時的作答，AI 指出錯在哪一步，再給完整解法。</li>
+          <li><b>錯題練習</b>：依你的錯題出同觀念的新題，練到真的會。</li>
+        </ul>
       </div>
 
       <div class="mode-banner" id="quizBanner" role="status" hidden>
@@ -564,7 +585,8 @@
 <!-- AI 解題＋錯點分析 -->
 <dialog id="solveDialog" class="ai-dlg" aria-labelledby="solveTitle">
   <div class="ai-head">
-    <h2 id="solveTitle">AI 解析</h2>
+    <h2 id="solveTitle"><span class="ai-spark-sm" aria-hidden="true">✦</span>AI 解析</h2>
+    <span class="ai-engine-chip" data-engine-chip></span>
     <button class="ai-close" type="button" data-close aria-label="關閉">✕</button>
   </div>
   <div class="ai-scroll">
@@ -610,6 +632,7 @@
 <dialog id="practiceDialog" class="ai-dlg" aria-labelledby="pracTitle">
   <div class="ai-head">
     <h2 id="pracTitle">錯題練習</h2>
+    <span class="ai-engine-chip" data-engine-chip></span>
     <span class="prac-progress" id="pracProgress"></span>
     <button class="ai-close" type="button" data-close aria-label="關閉">✕</button>
   </div>
@@ -739,8 +762,8 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="./app.js?v=32"></script>
-<script src="./google.js?v=32"></script>
-<script type="module" src="./firebase.js?v=32"></script>
+<script src="./app.js?v=33"></script>
+<script src="./google.js?v=33"></script>
+<script type="module" src="./firebase.js?v=33"></script>
 </body>
 </html>

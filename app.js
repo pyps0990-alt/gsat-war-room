@@ -133,6 +133,7 @@
     exams: [],                // 模擬考成績
     events: [],               // 重要日程
     examPlan: [],             // 學測考程表
+    aiEngine: 'flash',        // AI 模型：flash／pro／claude
     updatedAt: new Date().toISOString()
   });
 
@@ -776,8 +777,8 @@
             <div class="mi-actions">
               <button class="btn btn-primary btn-sm" data-review-ok="${m.id}">重寫答對</button>
               <button class="btn btn-ghost btn-sm" data-review-no="${m.id}">還是錯</button>
-              <button class="btn btn-ghost btn-sm" data-mk-solve="${m.id}">${m.ai ? '看 AI 解析' : 'AI 解析'}</button>
-              <button class="btn btn-ghost btn-sm" data-mk-practice="${m.id}">練類題</button>
+              <button class="btn btn-ai-soft btn-sm" data-mk-solve="${m.id}">✦ ${m.ai ? '看 AI 解析' : 'AI 解析'}</button>
+              <button class="btn btn-ai-soft btn-sm" data-mk-practice="${m.id}">✦ 練類題</button>
               <button class="btn btn-ghost btn-sm" data-mk-reflect="${m.id}">反思</button>
               <button class="btn ${hasSolution ? 'btn-ghost' : 'btn-primary'} btn-sm" data-mk-edit="${m.id}">${hasSolution ? '補充訂正' : '寫下訂正'}</button>
             </div>`}
@@ -1087,6 +1088,7 @@
     renderAgenda();
     renderRewards();
     renderMistakes();
+    renderAIPanel();
     renderPapers();
     renderTabDot();
   }
@@ -1589,11 +1591,47 @@
   }
 
   /* ---------- AI（透過 /api/ai 代理，金鑰在伺服器端） ---------- */
+  /* AI 模型：伺服器回報哪些有設定金鑰，沒設定的在選單裡停用 */
+  const AI_ENGINES = [
+    { id: 'flash', label: 'Gemini Flash', note: '快' },
+    { id: 'pro', label: 'Gemini Pro', note: '解題較準・較慢' },
+    { id: 'claude', label: 'Claude', note: '最強・需另設金鑰' }
+  ];
+  let aiReady = null;              // { flash: true, ... }；還沒問到前是 null
+
+  const engineLabel = (id) => (AI_ENGINES.find((e) => e.id === id) || AI_ENGINES[0]).label;
+  const currentEngine = () => {
+    const want = store.data.aiEngine || 'flash';
+    if (!aiReady || aiReady[want]) return want;
+    return AI_ENGINES.find((e) => aiReady[e.id])?.id || want;
+  };
+
+  function renderEngine() {
+    const sel = $('#aiEngine');
+    if (!sel) return;
+    const cur = currentEngine();
+    sel.innerHTML = AI_ENGINES.map((e) => {
+      const off = aiReady && !aiReady[e.id];
+      return `<option value="${e.id}" ${e.id === cur ? 'selected' : ''} ${off ? 'disabled' : ''}>${e.label}（${off ? '未設定' : e.note}）</option>`;
+    }).join('');
+    $$('[data-engine-chip]').forEach((el) => { el.textContent = engineLabel(cur); });
+  }
+
+  async function loadEngines() {
+    try {
+      const res = await fetch('/api/ai', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      aiReady = Object.fromEntries(Object.entries(data.engines || {}).map(([k, v]) => [k, !!v.ready]));
+    } catch { /* 離線時維持原選擇 */ }
+    renderEngine();
+  }
+
   async function callAI(payload) {
     const res = await fetch('/api/ai', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify({ ...payload, engine: currentEngine() })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `伺服器回應 ${res.status}`);
@@ -1797,7 +1835,43 @@
     $('#solveDialog').close();
   }
 
+  /* AI 助手區塊：統計＋最該處理的下一題 */
+  function nextToSolve() {
+    const open = store.data.mistakes.filter((m) => !m.mastered && !m.ai);
+    return open.sort((a, b) => (isDue(b) - isDue(a)) ||
+      (b.createdAt || '').localeCompare(a.createdAt || ''))[0] || null;
+  }
+
+  function renderAIPanel() {
+    const all = store.data.mistakes;
+    const open = all.filter((m) => !m.mastered);
+    const due = all.filter(isDue).length;
+    const noAI = open.filter((m) => !m.ai).length;
+    const p = all.reduce((acc, m) => ({ n: acc.n + (m.practice?.n || 0), ok: acc.ok + (m.practice?.ok || 0) }), { n: 0, ok: 0 });
+    const parts = [];
+    if (due) parts.push(`${due} 題該重寫`);
+    if (noAI) parts.push(`${noAI} 題還沒 AI 解析`);
+    if (p.n) parts.push(`類題答對率 ${Math.round(p.ok / p.n * 100)}%`);
+    $('#aiPanelSub').textContent = !all.length
+      ? '收錄錯題後，AI 會幫你解題、找錯點、出類題。'
+      : !open.length ? '錯題都已掌握，太強了。' : parts.join('・') || `${open.length} 題練習中`;
+    $('#practiceStart').disabled = !open.length;
+    $('#aiSolveNext').disabled = !nextToSolve();
+    renderEngine();
+  }
+
   function bindSolve() {
+    $('#aiEngine').addEventListener('change', (e) => {
+      store.data.aiEngine = e.target.value;
+      save(false);
+      renderEngine();
+      toast(`之後的 AI 解析與練習改用 ${engineLabel(e.target.value)}`);
+    });
+    $('#aiSolveNext').addEventListener('click', () => {
+      const m = nextToSolve();
+      if (m) openSolve(m.id);
+    });
+    loadEngines();
     $('#solveGo').addEventListener('click', runSolve);
     $('#solveRedo').addEventListener('click', runSolve);
     $('#solveSave').addEventListener('click', saveSolve);

@@ -1,8 +1,11 @@
 /* ============================================================
-   /api/ai — Gemini 代理（Vercel Serverless Function）
+   /api/ai — AI 代理（Vercel Serverless Function）
 
-   金鑰放在 Vercel 環境變數 GEMINI_API_KEY，永遠不會出現在前端。
-   前端只送出圖片或文字，由這裡代為呼叫 Gemini。
+   金鑰放在 Vercel 環境變數，永遠不會出現在前端：
+   - GEMINI_API_KEY：Google Gemini（Flash／Pro）
+   - ANTHROPIC_API_KEY：Anthropic Claude（選用，有設定才會出現在選單）
+   前端只送出圖片或文字與要用的模型（engine），由這裡代為呼叫。
+   GET /api/ai 回傳目前有哪些模型可用。
 
    模式：
    - extract：讀圖片，回傳題目簡述、科目、單元
@@ -15,11 +18,17 @@
    預設用 gemini-flash-latest 這個永遠指向現行 flash 的別名，
    另外準備後備清單，單一模型下架不會讓功能整個停擺。
    要指定特定模型就設環境變數 GEMINI_MODEL。 */
-const MODELS = [
-  process.env.GEMINI_MODEL,
-  'gemini-flash-latest',
-  'gemini-2.5-flash'
-].filter(Boolean);
+const GEMINI_MODELS = {
+  flash: [process.env.GEMINI_MODEL, 'gemini-flash-latest', 'gemini-2.5-flash'].filter(Boolean),
+  pro: [process.env.GEMINI_PRO_MODEL, 'gemini-pro-latest', 'gemini-2.5-pro'].filter(Boolean)
+};
+const CLAUDE_MODEL = process.env.CLAUDE_MODEL || 'claude-opus-5-5';
+
+const ENGINES = {
+  flash: { label: 'Gemini Flash', ready: () => !!process.env.GEMINI_API_KEY },
+  pro: { label: 'Gemini Pro', ready: () => !!process.env.GEMINI_API_KEY },
+  claude: { label: 'Claude', ready: () => !!process.env.ANTHROPIC_API_KEY }
+};
 
 const ENDPOINT = (model, key) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
@@ -42,7 +51,7 @@ const NO_LATEX = `數學式一律用一般文字與 Unicode 符號書寫（例�
 const imagePart = (image, mimeType) =>
   image ? [{ inlineData: { mimeType: mimeType || 'image/jpeg', data: image } }] : [];
 
-async function callGemini(key, parts, schema, temperature = 0.2) {
+async function callGeminiRaw(key, parts, schema, temperature = 0.2, models = GEMINI_MODELS.flash) {
   const body = {
     contents: [{ parts }],
     generationConfig: {
@@ -53,7 +62,7 @@ async function callGemini(key, parts, schema, temperature = 0.2) {
   };
 
   let lastErr = '';
-  for (const model of MODELS) {
+  for (const model of models) {
     const res = await fetch(ENDPOINT(model, key), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -75,12 +84,76 @@ async function callGemini(key, parts, schema, temperature = 0.2) {
   throw new Error(`Gemini ${lastErr}`);
 }
 
+/* Gemini 的 responseSchema（OBJECT／STRING…）轉成 Claude 結構化輸出用的 JSON Schema */
+function toJsonSchema(s) {
+  const t = String(s.type).toLowerCase();
+  const out = { type: t };
+  if (s.enum) out.enum = s.enum;
+  if (t === 'object') {
+    out.properties = Object.fromEntries(Object.entries(s.properties).map(([k, v]) => [k, toJsonSchema(v)]));
+    out.required = s.required || Object.keys(s.properties);
+    out.additionalProperties = false;
+  }
+  if (t === 'array') out.items = toJsonSchema(s.items);
+  return out;
+}
+
+let anthropicClient = null;
+async function callClaude(parts, schema) {
+  if (!anthropicClient) {
+    const mod = require('@anthropic-ai/sdk');
+    const Anthropic = mod.default || mod;
+    anthropicClient = new Anthropic();          // 讀 ANTHROPIC_API_KEY
+  }
+  // Gemini 的 parts（文字＋inlineData 圖片）換成 Claude 的 content blocks，圖片放前面
+  const images = parts.filter((p) => p.inlineData).map((p) => ({
+    type: 'image',
+    source: { type: 'base64', media_type: p.inlineData.mimeType || 'image/jpeg', data: p.inlineData.data }
+  }));
+  const texts = parts.filter((p) => p.text).map((p) => ({ type: 'text', text: p.text }));
+
+  const response = await anthropicClient.beta.messages.create({
+    model: CLAUDE_MODEL,
+    max_tokens: 16000,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',                       // 被安全機制拒答時由伺服器自動改用其他模型
+    output_config: {
+      effort: 'medium',
+      format: { type: 'json_schema', schema: toJsonSchema(schema) }
+    },
+    messages: [{ role: 'user', content: [...images, ...texts] }]
+  });
+
+  if (response.stop_reason === 'refusal') throw new Error('Claude 拒絕回答這題');
+  if (response.stop_reason === 'max_tokens') throw new Error('Claude 的回答太長被截斷，請再試一次');
+  const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  if (!text) throw new Error('Claude 沒有回傳內容');
+  return JSON.parse(text);
+}
+
 module.exports = async (req, res) => {
-  if (req.method !== 'POST') { res.status(405).json({ error: '只接受 POST' }); return; }
+  if (req.method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({
+      engines: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, { label: v.label, ready: v.ready() }]))
+    });
+    return;
+  }
+  if (req.method !== 'POST') { res.status(405).json({ error: '只接受 GET 或 POST' }); return; }
   if (!allowedOrigin(req)) { res.status(403).json({ error: '來源不允許' }); return; }
 
+  const engine = ENGINES[req.body?.engine] ? req.body.engine : 'flash';
+  if (!ENGINES[engine].ready()) {
+    res.status(500).json({ error: engine === 'claude'
+      ? '伺服器尚未設定 ANTHROPIC_API_KEY，請先改用 Gemini'
+      : '伺服器尚未設定 GEMINI_API_KEY' });
+    return;
+  }
   const key = process.env.GEMINI_API_KEY;
-  if (!key) { res.status(500).json({ error: '伺服器尚未設定 GEMINI_API_KEY' }); return; }
+  // 同一個呼叫介面：依選擇的模型送到 Gemini 或 Claude
+  const callGemini = (parts, schema, temperature) => engine === 'claude'
+    ? callClaude(parts, schema)
+    : callGeminiRaw(key, parts, schema, temperature, GEMINI_MODELS[engine]);
 
   try {
     const { mode, image, mimeType, question, myError, subject,
@@ -114,7 +187,7 @@ module.exports = async (req, res) => {
         required: ['summary', 'subject', 'unit']
       };
 
-      res.status(200).json(await callGemini(key, parts, schema));
+      res.status(200).json(await callGemini(parts, schema));
       return;
     }
 
@@ -149,7 +222,7 @@ module.exports = async (req, res) => {
         required: ['verdict', 'feedback', 'reasons']
       };
 
-      res.status(200).json(await callGemini(key, parts, schema));
+      res.status(200).json(await callGemini(parts, schema));
       return;
     }
 
@@ -194,7 +267,7 @@ ${NO_LATEX}
         required: ['answer', 'steps', 'concept', 'mistake', 'tip', 'reasons', 'confidence']
       };
 
-      res.status(200).json(await callGemini(key, parts, schema, 0.2));
+      res.status(200).json(await callGemini(parts, schema, 0.2));
       return;
     }
 
@@ -239,7 +312,7 @@ ${NO_LATEX}
         required: ['question', 'options', 'answer', 'explanation', 'concept']
       };
 
-      const out = await callGemini(key, parts, schema, 0.8);
+      const out = await callGemini(parts, schema, 0.8);
       if (!Array.isArray(out.options) || out.options.length < 2 ||
           !(out.answer >= 0 && out.answer < out.options.length)) {
         throw new Error('AI 出的題目格式不完整，請再試一次');
