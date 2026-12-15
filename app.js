@@ -774,13 +774,16 @@
             <p class="mi-due ${due ? 'due-now' : ''}">${dueText}${m.practice?.n
               ? `<span class="mi-prac">類題 ${m.practice.ok}/${m.practice.n}</span>` : ''}</p>
             ${m.mastered ? '' : `
-            <div class="mi-actions">
-              <button class="btn btn-primary btn-sm" data-review-ok="${m.id}">重寫答對</button>
+            <div class="mi-review${due ? ' is-due' : ''}">
+              <span class="mi-review-q">${due ? '重寫了嗎？' : '提早重寫'}</span>
+              <button class="btn ${due ? 'btn-primary' : 'btn-ghost'} btn-sm" data-review-ok="${m.id}">答對了</button>
               <button class="btn btn-ghost btn-sm" data-review-no="${m.id}">還是錯</button>
-              <button class="btn btn-ai-soft btn-sm" data-mk-solve="${m.id}">✦ ${m.ai ? '看 AI 解析' : 'AI 解析'}</button>
-              <button class="btn btn-ai-soft btn-sm" data-mk-practice="${m.id}">✦ 練類題</button>
-              <button class="btn btn-ghost btn-sm" data-mk-reflect="${m.id}">反思</button>
-              <button class="btn ${hasSolution ? 'btn-ghost' : 'btn-primary'} btn-sm" data-mk-edit="${m.id}">${hasSolution ? '補充訂正' : '寫下訂正'}</button>
+            </div>
+            <div class="mi-tools">
+              <button class="mi-tool is-ai" data-mk-solve="${m.id}">✦ ${m.ai ? '看 AI 解析' : 'AI 解析'}</button>
+              <button class="mi-tool is-ai" data-mk-practice="${m.id}">✦ 練類題</button>
+              <button class="mi-tool${hasSolution ? '' : ' is-todo'}" data-mk-edit="${m.id}">${hasSolution ? '補充訂正' : '✎ 寫下訂正'}</button>
+              <button class="mi-tool" data-mk-reflect="${m.id}">反思</button>
             </div>`}
           </div>
           <button class="mi-del" data-mk-del="${m.id}" aria-label="刪除錯題">✕</button>
@@ -1091,6 +1094,42 @@
     renderAIPanel();
     renderPapers();
     renderTabDot();
+    renderGlance();
+    renderViewHead();
+  }
+
+  /* 今日概況與頁首標題 */
+  function renderGlance() {
+    const d = store.data.days[today()] || {};
+    const due = store.data.mistakes.filter(isDue).length;
+    $('#glHours').textContent = `${round1(d.hours || 0)} 小時`;
+    $('#glStreak').textContent = `${streakCount()} 天`;
+    $('#glPoints').textContent = `${balance()} 點`;
+    $('#glDue').textContent = `${due} 題`;
+    $('#glDueBtn').classList.toggle('is-hot', due > 0);
+    const left = daysBetween(today(), store.data.examDate);
+    $('#navDays').textContent = left >= 0 ? left : '—';
+  }
+
+  const VIEW_META = {
+    today: '今日', papers: '題目', stats: '進度', mistakes: '錯題本', rewards: '獎勵', settings: '設定'
+  };
+  function renderViewHead() {
+    const v = document.body.dataset.view || 'today';
+    const wd = ['日', '一', '二', '三', '四', '五', '六'][new Date().getDay()];
+    const mk = store.data.mistakes;
+    const due = mk.filter(isDue).length;
+    const sub = {
+      today: `${fmtDate(today())}・週${wd}`,
+      papers: '大考中心歷屆試題與自己的題本',
+      stats: '讀書時數、模擬考與弱點',
+      mistakes: mk.length ? `共 ${mk.length} 題${due ? `・今天該重寫 ${due} 題` : ''}` : '收錄錯題，AI 幫你解析與出類題',
+      rewards: `點數餘額 ${balance()} 點`,
+      settings: '打卡項目、顯示、備份'
+    }[v];
+    $('#viewTitle').textContent = VIEW_META[v] || '';
+    $('#viewSub').textContent = sub || '學測戰情室';
+    document.title = v === 'today' ? '學測戰情室' : `${VIEW_META[v]}・學測戰情室`;
   }
 
   /* ============================================================
@@ -1465,9 +1504,19 @@
       const f = e.dataTransfer.files[0];
       if (f && f.type.startsWith('image/')) setImage(f);
     });
+    $('#mkAddOpen').addEventListener('click', () => {
+      $('#mkAddDialog').showModal();
+      if (window.matchMedia('(hover: hover)').matches) $('#mkSummary').focus();
+    });
     document.addEventListener('paste', (e) => {
       const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith('image/'));
-      if (item) { setImage(item.getAsFile()); toast('已貼上圖片'); }
+      if (!item) return;
+      const dlg = $('#mkAddDialog');
+      if (!dlg.open) {
+        if (document.body.dataset.view !== 'mistakes' || document.querySelector('dialog[open]')) return;
+        dlg.showModal();
+      }
+      setImage(item.getAsFile()); toast('已貼上圖片');
     });
 
     // 收錄
@@ -1510,6 +1559,7 @@
       const fixId = autoTaskId('mistake');
       if (fixId) d[fixId] = true;
 
+      $('#mkAddDialog').close();
       $('#mistakeForm').reset();
       $$('#reasonChips .chip').forEach((c) => c.setAttribute('aria-pressed', 'false'));
       $('.mk-more').open = false;
@@ -2404,20 +2454,27 @@
 
   const fileLabel = (f) => f.type;
 
+  const CHECK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="5,12.5 10,17.5 19,7"/></svg>';
+  function doneBtn(id, done, name) {
+    return `<button class="pp-done" type="button" data-pdone="${esc(id)}" aria-pressed="${!!done}"
+              aria-label="${done ? `「${esc(name)}」已寫完，按一下取消` : `標記「${esc(name)}」已寫完`}"
+              title="${done ? `${fmtDate(done)} 寫完` : '寫完後按一下做記號'}">${CHECK_SVG}<span>${done ? '已寫' : '寫完'}</span></button>`;
+  }
+
   function paperRow(p) {
     const done = store.data.paperDone[p.id];
-    const files = p.files.map((f, i) => `
-      <button class="pp-file${f.type === '試題' ? ' is-main' : ''}" type="button"
-              data-popen="${esc(p.id)}" data-pfile="${i}">${esc(fileLabel(f))}</button>`).join('');
+    let main = p.files.findIndex((f) => f.type === '試題');
+    if (main < 0) main = 0;
+    const others = p.files.map((f, i) => i === main ? '' : `
+      <button class="pp-file${f.type === '答案' ? ' is-ans' : ''}" type="button" data-popen="${esc(p.id)}" data-pfile="${i}">${esc(fileLabel(f))}</button>`).join('');
     return `
       <li class="pp-item${done ? ' is-done' : ''}">
-        <div class="pp-main">
+        <button class="pp-open" type="button" data-popen="${esc(p.id)}" data-pfile="${main}">
           <span class="tag tag-subject">${esc(p.subject)}</span>
           <span class="pp-name">${esc(p.title)}</span>
-        </div>
-        <div class="pp-files">${files}</div>
-        <button class="pp-done" type="button" data-pdone="${esc(p.id)}" aria-pressed="${!!done}"
-                title="${done ? `${fmtDate(done)} 寫完` : '寫完後按一下做記號'}">${done ? '已寫' : '標記已寫'}</button>
+        </button>
+        <div class="pp-files">${others}</div>
+        ${doneBtn(p.id, done, p.title)}
       </li>`;
   }
 
@@ -2426,17 +2483,16 @@
     const where = m.source === 'drive' ? '雲端硬碟' : '這台裝置';
     const opts = MINE_SUBJECTS.map((s) => `<option${s === m.subject ? ' selected' : ''}>${s}</option>`).join('');
     return `
-      <li class="pp-item${done ? ' is-done' : ''}">
-        <div class="pp-main">
-          <select class="pp-subj" data-msubj="${esc(m.id)}" aria-label="「${esc(m.name)}」的科目">${opts}</select>
+      <li class="pp-item is-mine${done ? ' is-done' : ''}">
+        <button class="pp-open" type="button" data-mopen="${esc(m.id)}">
           <span class="pp-name">${esc(m.name)}</span>
           <span class="pp-where">${where}</span>
-        </div>
+        </button>
         <div class="pp-files">
-          <button class="pp-file is-main" type="button" data-mopen="${esc(m.id)}">開啟</button>
-          <button class="pp-file" type="button" data-mdel="${esc(m.id)}" aria-label="從清單移除「${esc(m.name)}」">移除</button>
+          <select class="pp-subj" data-msubj="${esc(m.id)}" aria-label="「${esc(m.name)}」的科目">${opts}</select>
+          <button class="pp-file pp-del" type="button" data-mdel="${esc(m.id)}" aria-label="從清單移除「${esc(m.name)}」">移除</button>
         </div>
-        <button class="pp-done" type="button" data-pdone="${esc(m.id)}" aria-pressed="${!!done}">${done ? '已寫' : '標記已寫'}</button>
+        ${doneBtn(m.id, done, m.name)}
       </li>`;
   }
 
@@ -3266,6 +3322,7 @@
   function setView(name) {
     document.body.dataset.view = name;
     $$('.tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.view === name)));
+    renderViewHead();
     window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
     // 讀 offsetHeight 強制同步套用新版面，圖表才量得到容器寬度；
     // 仍隱藏時 renderChart 會自行略過。
@@ -3280,11 +3337,13 @@
     // 設定移到標題列，分頁列才不會擠到六格
     $('#settingsOpen').addEventListener('click', () => setView('settings'));
 
-    // 桌機顯示全部，不受分頁影響；縮回手機時回到「今日」
+    // 手機是底部分頁列、桌機是左側欄，兩者共用同一組分頁；寬度變了只需重畫圖表
     const mq = window.matchMedia('(max-width: 980px)');
-    mq.addEventListener('change', (e) => {
-      if (e.matches) setView('today');
-      else renderChart();
+    mq.addEventListener('change', () => renderChart());
+
+    $('#glDueBtn').addEventListener('click', () => {
+      setView('mistakes');
+      if (store.data.mistakes.some(isDue) && $('#dueJump').textContent !== '顯示全部') $('#dueJump').click();
     });
   }
 
