@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=37">
+<link rel="stylesheet" href="./styles.css?v=38">
 <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png">
 <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
@@ -432,6 +432,13 @@
     <div class="card-head">
       <h2 id="seTitle">顯示設定</h2>
     </div>
+    <div class="setting-row setting-font">
+      <div class="setting-text">
+        <p class="setting-name">字體</p>
+        <p class="setting-note">標題和內文一起換。圖片和試卷 PDF 不受影響。</p>
+      </div>
+      <div class="font-grid" id="fontGrid" role="radiogroup" aria-label="字體"></div>
+    </div>
     <div class="setting-row">
       <div class="setting-text">
         <p class="setting-name">顯示大小</p>
@@ -799,8 +806,8 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="./app.js?v=37"></script>
-<script src="./google.js?v=37"></script>
-<script type="module" src="./firebase.js?v=37"></script>
+<script src="./app.js?v=38"></script>
+<script src="./google.js?v=38"></script>
+<script type="module" src="./firebase.js?v=38"></script>
 </body>
 </html>

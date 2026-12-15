@@ -3363,7 +3363,75 @@
     moveTabIndicator(true);
   }
 
+  /* ---------- 字體 ---------- */
+  const FONT_FALLBACK = '-apple-system, BlinkMacSystemFont, "PingFang TC", "Microsoft JhengHei", sans-serif';
+  const FONTS = {
+    default: { label: '預設', note: '明體＋黑體' },
+    sans:    { label: '黑體', note: '俐落好讀', family: '"Noto Sans TC"' },
+    serif:   { label: '明體', note: '像課本', family: '"Noto Serif TC"', load: 'Noto+Serif+TC:wght@400;500;700' },
+    kai:     { label: '文楷', note: '溫和手寫感', family: '"LXGW WenKai TC"', load: 'LXGW+WenKai+TC:wght@400;700' },
+    round:   { label: '圓體', note: '可愛圓潤', family: '"Huninn"', load: 'Huninn' },
+    hand:    { label: '芫荽', note: '手寫筆記', family: '"Iansui"', load: 'Iansui' },
+    system:  { label: '系統', note: '最省流量', family: FONT_FALLBACK }
+  };
+  const FONT_SAMPLE = '學測戰情室';
+
+  function loadFontCss(id, query) {
+    if (document.getElementById(id)) return;
+    const link = document.createElement('link');
+    link.id = id;
+    link.rel = 'stylesheet';
+    link.href = `https://fonts.googleapis.com/css2?${query}&display=swap`;
+    document.head.appendChild(link);
+  }
+
+  function applyFont(key) {
+    const f = FONTS[key] ? FONTS[key] : FONTS.default;
+    const root = document.documentElement;
+    if (f.load) loadFontCss(`font-${key}`, `family=${f.load}`);
+    if (f.family) {
+      const stack = f.family === FONT_FALLBACK ? f.family : `${f.family}, ${FONT_FALLBACK}`;
+      root.style.setProperty('--sans', stack);
+      root.style.setProperty('--serif', stack);
+    } else {
+      root.style.removeProperty('--sans');
+      root.style.removeProperty('--serif');
+    }
+    root.dataset.font = FONTS[key] ? key : 'default';
+    $$('#fontGrid [data-font]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.font === root.dataset.font)));
+    // 字寬改變會影響分頁指示條與圖表的位置
+    if (document.fonts?.ready) document.fonts.ready.then(() => { moveTabIndicator(true); renderChart(); });
+  }
+
+  function renderFontGrid() {
+    const grid = $('#fontGrid');
+    if (!grid) return;
+    grid.innerHTML = Object.entries(FONTS).map(([k, f]) => {
+      const fam = f.family || 'var(--serif-default)';
+      return `<button class="font-opt" type="button" role="radio" data-font="${k}" aria-checked="false">
+        <span class="font-sample" style="font-family:${fam.replace(/"/g, '&quot;')}">${FONT_SAMPLE}</span>
+        <span class="font-label">${f.label}</span><span class="font-note">${f.note}</span>
+      </button>`;
+    }).join('');
+    grid.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-font]');
+      if (!b) return;
+      store.data.font = b.dataset.font;
+      store.save();
+      applyFont(store.data.font);
+      toast(`字體換成「${FONTS[b.dataset.font].label}」`);
+    });
+  }
+
+  // 只下載預覽那幾個字，打開設定頁才載入
+  function loadFontPreviews() {
+    const fams = ['Noto+Serif+TC', 'LXGW+WenKai+TC', 'Huninn', 'Iansui'].map((f) => `family=${f}`).join('&');
+    loadFontCss('font-preview', `${fams}&text=${encodeURIComponent(FONT_SAMPLE)}`);
+  }
+
   function bindZoom() {
+    renderFontGrid();
+    applyFont(store.data.font || 'default');
     applyZoom(store.data.zoom || 1);
     $$('.zoom-ctrl .seg-btn').forEach((b) => b.addEventListener('click', () => {
       const z = Number(b.dataset.zoom);
@@ -3445,6 +3513,7 @@
     $$('.tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.view === name)));
     renderViewHead();
     moveTabIndicator();
+    if (name === 'settings') loadFontPreviews();
     window.scrollTo({ top: 0, behavior: 'auto' });
     if (changed) {
       animateIn([$('.view-titles')], { y: 6, duration: 320 });
@@ -3551,6 +3620,7 @@
       store.save();
       applyTheme(store.data.theme ?? 'light');
       applyZoom(store.data.zoom || 1);
+      applyFont(store.data.font || 'default');
       renderTaskEditor();
       renderAll();
     };
