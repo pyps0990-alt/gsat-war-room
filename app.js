@@ -368,6 +368,41 @@
     if (!wasPerfect && isPerfect(d)) celebrate();
   }
 
+  /* 讀書時數：上方看總量與目標，點科目再按加時間 */
+  function fmtHours(h) {
+    const v = round1(h || 0);
+    if (v === 0) return '0';
+    const hh = Math.floor(v), mm = Math.round((v - hh) * 60);
+    return mm ? (hh ? `${hh} 小時 ${mm} 分` : `${mm} 分`) : `${hh} 小時`;
+  }
+
+  function renderStudy(d) {
+    const by = d.bySubject || {};
+    const subj = store.data.subject;
+    const total = round1(d.hours || 0);
+    const goal = store.data.goalHours;
+    $('#hoursRow').hidden = !autoTaskId('hours');
+    $('#studyTotal').textContent = total;
+    $('#studyGoal').textContent = goal;
+    const pct = goal > 0 ? Math.min(100, (total / goal) * 100) : 0;
+    $('#studyBar').style.width = pct + '%';
+    $('#studyBar').classList.toggle('is-done', total >= goal);
+    $('#studyLeft').textContent = total >= goal
+      ? '今天的目標達成了 ✓'
+      : `再 ${fmtHours(goal - total)} 就達標`;
+    $('#studySubjects').innerHTML = STUDY_SUBJECTS.map((s) => {
+      const h = round1(by[s] || 0);
+      return `<button class="study-chip" type="button" role="radio" data-study-subj="${esc(s)}"
+                aria-checked="${s === subj}">${esc(s)}${h ? `<b>${h}</b>` : ''}</button>`;
+    }).join('');
+    $('#studySubj').textContent = subj;
+    const cur = round1(by[subj] || 0);
+    $('#studyCur').textContent = cur ? `今天已讀 ${fmtHours(cur)}` : '今天還沒讀';
+    $$('#hoursRow [data-step]').forEach((b) => {
+      if (Number(b.dataset.step) < 0) b.disabled = cur <= 0;
+    });
+  }
+
   let taskSig = '';
 
   function buildTaskList() {
@@ -401,13 +436,7 @@
       if (el) el.checked = !!d[task.id];
     });
 
-    const subj = store.data.subject;
-    $('#hoursInput').value = round1((d.bySubject || {})[subj] || 0);
-    $('#hoursTotal').textContent = (d.hours || 0) > 0
-      ? `今日合計 ${round1(d.hours)} 小時` + subjectBreakdown(d)
-      : '今日還沒有讀書紀錄。';
-    $('#hoursRow').hidden = !autoTaskId('hours');
-    $('#hoursTotal').hidden = !autoTaskId('hours');
+    renderStudy(d);
 
     const pts = dayPoints(d);
     countTo($('#todayPts'), pts);
@@ -931,22 +960,37 @@
     ]
   };
 
+  let showPastAgenda = false;
+  let showPastPlan = false;
+
   function renderAgenda() {
     const list = store.data.events.slice().sort((a, b) => a.date.localeCompare(b.date));
     const t = today();
     const upcoming = list.filter((e) => e.date >= t);
+    // 過去的預設收起；展開時最近過去的排在前面
+    const past = list.filter((e) => e.date < t).reverse();
 
-    $('#agendaEmpty').hidden = list.length > 0;
+    $('#agendaEmpty').hidden = upcoming.length > 0;
+    $('#agendaEmpty').textContent = list.length
+      ? '接下來沒有安排的日程。'
+      : '還沒有日程。帶入校內行事曆，或自己新增。';
     $('#agendaNext').textContent = upcoming.length
-      ? `下一個：${upcoming[0].name}　${daysBetween(t, upcoming[0].date)} 天`
+      ? `下一個：${upcoming[0].name}　${daysBetween(t, upcoming[0].date) === 0 ? '今天' : `${daysBetween(t, upcoming[0].date)} 天後`}`
       : '';
 
-    $('#agendaList').innerHTML = list.map((e) => {
+    const pastBtn = $('#agendaPastToggle');
+    pastBtn.hidden = past.length === 0;
+    pastBtn.textContent = showPastAgenda ? '收起已過去的日程' : `顯示已過去的 ${past.length} 項`;
+    pastBtn.setAttribute('aria-expanded', String(showPastAgenda));
+
+    const shown = showPastAgenda ? [...upcoming, ...past] : upcoming;
+    $('#agendaList').innerHTML = shown.map((e, i) => {
       const d = daysBetween(t, e.date);
       const past = d < 0;
       const label = past ? '已過' : d === 0 ? '就是今天' : `還有 ${d} 天`;
-      return `
-        <li class="agenda-item ${past ? 'is-past' : ''} ${d === 0 ? 'is-today' : ''}">
+      const divider = past && i === upcoming.length ? '<li class="agenda-divider" aria-hidden="true">已過去</li>' : '';
+      return `${divider}
+        <li class="agenda-item ${past ? 'is-past' : ''} ${d === 0 ? 'is-today' : ''} ${i === 0 && !past ? 'is-next' : ''}">
           <span class="ag-kind ag-${esc(e.kind)}">${esc(e.kind)}</span>
           <span class="ag-body">
             <span class="ag-name">${esc(e.name)}</span>
@@ -965,10 +1009,21 @@
       return;
     }
     const t = today();
-    $('#planDays').innerHTML = plan.map((ex) => {
-      const first = ex.days[0]?.date || '';
+    const firstDate = (ex) => ex.days[0]?.date || '';
+    const lastDate = (ex) => ex.days[ex.days.length - 1]?.date || '';
+    const isOver = (ex) => lastDate(ex) && lastDate(ex) < t;
+    const upcoming = plan.filter((ex) => !isOver(ex)).sort((a, b) => firstDate(a).localeCompare(firstDate(b)));
+    const over = plan.filter(isOver).sort((a, b) => firstDate(b).localeCompare(firstDate(a)));
+    const shown = showPastPlan ? [...upcoming, ...over] : upcoming;
+    const toggle = over.length
+      ? `<button class="link-btn past-toggle" type="button" id="planPastToggle" aria-expanded="${showPastPlan}">${
+          showPastPlan ? '收起已考完的考試' : `顯示已考完的 ${over.length} 場`}</button>`
+      : '';
+    const none = upcoming.length ? '' : '<p class="plan-empty">接下來沒有排定的考試。</p>';
+    $('#planDays').innerHTML = none + shown.map((ex) => {
+      const first = firstDate(ex);
       const left = first ? daysBetween(t, first) : null;
-      const past = left !== null && left < 0;
+      const past = isOver(ex);
       const scope = EXAM_SCOPES[ex.name];
 
       return `
@@ -976,7 +1031,7 @@
           <header class="plan-exam-head">
             <h3>${esc(ex.name)}</h3>
             <span class="plan-left">${
-              left === null ? '' : past ? '已考完' : left === 0 ? '就是今天' : `還有 ${left} 天`}</span>
+              left === null ? '' : past ? '已考完' : left <= 0 ? '考試中' : `還有 ${left} 天`}</span>
           </header>
           <div class="plan-day-grid">
             ${ex.days.map((d) => `
@@ -997,7 +1052,7 @@
                 `<li><span class="scope-subject">${esc(s)}</span><span class="scope-range">${esc(r)}</span></li>`).join('')}</ul>
             </details>` : ''}
         </article>`;
-    }).join('');
+    }).join('') + toggle;
   }
 
   function bindAgenda() {
@@ -1012,6 +1067,16 @@
       $('#agendaForm').reset();
       save();
       toast(`已加入「${name}」`);
+    });
+
+    $('#agendaPastToggle').addEventListener('click', () => {
+      showPastAgenda = !showPastAgenda;
+      renderAgenda();
+    });
+    $('#planDays').addEventListener('click', (e) => {
+      if (!e.target.closest('#planPastToggle')) return;
+      showPastPlan = !showPastPlan;
+      renderPlan();
     });
 
     $('#agendaList').addEventListener('click', (e) => {
@@ -1171,35 +1236,32 @@
       if (!wasPerfect && isPerfect(d)) celebrate();
     });
 
-    // 科目選單
-    const sel = $('#subjectSelect');
-    sel.innerHTML = STUDY_SUBJECTS.map((s) => `<option>${s}</option>`).join('');
-    sel.value = store.data.subject;
-    sel.addEventListener('change', () => {
-      store.data.subject = sel.value;
+    // 選科目
+    $('#studySubjects').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-study-subj]');
+      if (!b) return;
+      store.data.subject = b.dataset.studySubj;
       store.save();
       renderCheckin();
     });
 
-    // 直接輸入 = 設定「這一科」今天的時數
-    const hours = $('#hoursInput');
-    hours.addEventListener('change', () => {
-      const v = Math.max(0, Math.min(24, parseFloat(hours.value) || 0));
+    // 加／減時間，並告訴使用者加到哪一科、現在總共多少
+    $$('#hoursRow [data-step]').forEach((b) => b.addEventListener('click', () => {
+      const step = parseFloat(b.dataset.step);
+      const subj = store.data.subject;
+      addHours(step);
       const d = store.day(today());
-      const cur = (d.bySubject || {})[store.data.subject] || 0;
-      addHours(round1(v - cur));
-    });
-
-    $$('.step-btn').forEach((b) => b.addEventListener('click', () => {
-      addHours(parseFloat(b.dataset.step));
+      const mins = Math.round(Math.abs(step) * 60);
+      const amount = mins >= 60 && mins % 60 === 0 ? `${mins / 60} 小時` : `${mins} 分`;
+      toast(`${subj} ${step > 0 ? '+' : '−'}${amount}・今天共 ${fmtHours(d.hours)}`);
     }));
   }
 
   /* 圖表區間切換 */
   function bindChart() {
-    $$('.seg-btn').forEach((b) => b.addEventListener('click', () => {
+    $$('.chart-toggle .seg-btn').forEach((b) => b.addEventListener('click', () => {
       chartRange = Number(b.dataset.range);
-      $$('.seg-btn').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      $$('.chart-toggle .seg-btn').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
       renderChart();
       renderSubjects();
     }));

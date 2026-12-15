@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=38">
+<link rel="stylesheet" href="./styles.css?v=40">
 <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png">
 <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
@@ -113,19 +113,23 @@
         </li>
       </ul>
 
-      <div class="hours-row" id="hoursRow">
-        <div class="hours-subject">
-          <label for="subjectSelect">科目</label>
-          <select id="subjectSelect" aria-label="讀書科目"></select>
+      <div class="study" id="hoursRow">
+        <div class="study-head">
+          <span class="study-k">今日讀書</span>
+          <span class="study-v"><b id="studyTotal">0</b> / <span id="studyGoal">3</span> 小時</span>
         </div>
-        <div class="hours-control">
-          <button class="step-btn" type="button" data-step="-0.5" aria-label="減少 0.5 小時">−</button>
-          <input id="hoursInput" type="number" min="0" max="24" step="0.5" value="0" inputmode="decimal" aria-label="這一科的時數">
-          <button class="step-btn" type="button" data-step="0.5" aria-label="增加 0.5 小時">＋</button>
-          <span class="hours-unit">小時</span>
+        <div class="study-bar" aria-hidden="true"><i id="studyBar"></i></div>
+        <p class="study-left" id="studyLeft"></p>
+        <p class="study-step">① 選科目</p>
+        <div class="study-subjects" id="studySubjects" role="radiogroup" aria-label="讀書科目"></div>
+        <p class="study-step">② 加時間到 <b id="studySubj">國文</b><span class="study-cur" id="studyCur"></span></p>
+        <div class="study-add">
+          <button class="study-btn" type="button" data-step="0.5">+30 分</button>
+          <button class="study-btn" type="button" data-step="1">+1 小時</button>
+          <button class="study-btn" type="button" data-step="2">+2 小時</button>
+          <button class="study-btn is-minus" type="button" data-step="-0.5" aria-label="減 30 分">−30 分</button>
         </div>
       </div>
-      <p class="hours-total" id="hoursTotal"></p>
 
       <div class="checkin-footer">
         <p class="today-points" aria-live="polite">今日獲得 <b id="todayPts">0</b> 點<span class="perfect-tag" id="perfectTag" hidden>全勤 +10</span></p>
@@ -290,6 +294,7 @@
 
       <ul class="agenda-list" id="agendaList"></ul>
       <p class="empty" id="agendaEmpty">還沒有日程。帶入校內行事曆，或自己新增。</p>
+      <button class="link-btn past-toggle" type="button" id="agendaPastToggle" aria-expanded="false" hidden></button>
 
       <details class="add-toggle" id="agendaAdd">
         <summary>＋ 新增日程</summary>
@@ -806,8 +811,8 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="./app.js?v=38"></script>
-<script src="./google.js?v=38"></script>
-<script type="module" src="./firebase.js?v=38"></script>
+<script src="./app.js?v=40"></script>
+<script src="./google.js?v=40"></script>
+<script type="module" src="./firebase.js?v=40"></script>
 </body>
 </html>

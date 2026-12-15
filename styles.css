@@ -2450,3 +2450,66 @@ dl.mi-solution {
   .font-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .font-sample { font-size: 19px; }
 }
+
+/* ---------- 讀書時數 ---------- */
+.study {
+  margin-top: 16px; padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.study-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.study-k { font-size: 14px; color: var(--text-2); }
+.study-v { font-size: 14px; color: var(--text-2); }
+.study-v b { font-family: var(--serif); font-size: 28px; color: var(--text); margin-right: 2px; font-variant-numeric: tabular-nums; }
+.study-bar { height: 8px; margin-top: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.study-bar i {
+  display: block; height: 100%; width: 0; border-radius: 99px;
+  background: var(--primary);
+  transition: width .6s cubic-bezier(.2, .8, .2, 1), background-color .3s ease;
+}
+.study-bar i.is-done { background: linear-gradient(90deg, var(--primary), var(--accent)); }
+.study-left { font-size: 13px; color: var(--text-2); margin-top: 6px; }
+.study-step { font-size: 13px; color: var(--text-2); margin: 14px 0 8px; }
+.study-step b { color: var(--text); font-weight: 500; }
+.study-cur { margin-left: 8px; padding-left: 8px; border-left: 1px solid var(--border); }
+.study-subjects { display: flex; flex-wrap: wrap; gap: 7px; }
+.study-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 13px; min-height: 38px;
+  border: 1px solid var(--border); border-radius: 99px;
+  background: var(--surface); color: var(--text);
+  font-size: 14px; cursor: pointer;
+}
+.study-chip b {
+  font-size: 12px; font-weight: 500; line-height: 1;
+  padding: 3px 7px; border-radius: 99px;
+  background: var(--primary-soft); color: var(--primary);
+}
+.study-chip[aria-checked="true"] { background: var(--primary); border-color: var(--primary); color: #FFFDF9; }
+[data-theme="dark"] .study-chip[aria-checked="true"] { color: #1C1A18; }
+.study-chip[aria-checked="true"] b { background: rgba(255, 255, 255, .25); color: inherit; }
+.study-chip:active { transform: scale(.95); }
+.study-add { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 8px; }
+.study-btn {
+  min-height: 46px; padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+  border-radius: 12px;
+  background: var(--primary-soft); color: var(--primary);
+  font-size: 15px; font-weight: 500; cursor: pointer;
+}
+.study-btn:hover { background: color-mix(in srgb, var(--primary) 18%, transparent); }
+.study-btn:active { transform: scale(.95); }
+.study-btn.is-minus { background: var(--surface); color: var(--text-2); border-color: var(--border); font-weight: 400; }
+.study-btn:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+@media (max-width: 380px) {
+  .study-add { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .study-btn.is-minus { grid-column: 1 / -1; min-height: 38px; }
+}
+
+/* ---------- 日程：下一個特別標出、過去的收起 ---------- */
+.agenda-item.is-next { border-color: color-mix(in srgb, var(--primary) 45%, transparent); box-shadow: inset 3px 0 0 var(--primary); }
+.agenda-divider {
+  font-size: 12px; color: var(--text-2); letter-spacing: .1em;
+  padding: 8px 2px 0; list-style: none;
+}
+.past-toggle { display: inline-block; margin-top: 12px; }
+.plan-days .past-toggle { margin-top: 4px; }
