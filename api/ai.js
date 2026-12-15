@@ -4,9 +4,11 @@
    金鑰放在 Vercel 環境變數 GEMINI_API_KEY，永遠不會出現在前端。
    前端只送出圖片或文字，由這裡代為呼叫 Gemini。
 
-   兩種模式：
+   模式：
    - extract：讀圖片，回傳題目簡述、科目、單元
    - reflect：看學生自己寫的「我錯在哪」，給一次回饋就停，不追加提示
+   - solve：完整解題，並對照學生當時的作答找出錯在哪一步
+   - practice：依錯題的觀念出一題新的學測風格選擇題（類題練習）
    ============================================================ */
 
 /* 模型會退役（gemini-2.0-flash 就是這樣 404 的）。
@@ -34,11 +36,17 @@ function allowedOrigin(req) {
     origin.includes('127.0.0.1');
 }
 
-async function callGemini(key, parts, schema) {
+const NO_LATEX = `數學式一律用一般文字與 Unicode 符號書寫（例如 x²、√3、π、≤、→、½、sin θ），
+不要用 LaTeX、不要用 $ 符號、不要用 Markdown 粗體或標題。`;
+
+const imagePart = (image, mimeType) =>
+  image ? [{ inlineData: { mimeType: mimeType || 'image/jpeg', data: image } }] : [];
+
+async function callGemini(key, parts, schema, temperature = 0.2) {
   const body = {
     contents: [{ parts }],
     generationConfig: {
-      temperature: 0.2,
+      temperature,
       responseMimeType: 'application/json',
       responseSchema: schema
     }
@@ -75,7 +83,8 @@ module.exports = async (req, res) => {
   if (!key) { res.status(500).json({ error: '伺服器尚未設定 GEMINI_API_KEY' }); return; }
 
   try {
-    const { mode, image, mimeType, question, myError, subject } = req.body || {};
+    const { mode, image, mimeType, question, myError, subject,
+      unit, answer, notes, myAnswer, avoid } = req.body || {};
 
     /* ---------- 讀題自動填表 ---------- */
     if (mode === 'extract') {
@@ -141,6 +150,101 @@ module.exports = async (req, res) => {
       };
 
       res.status(200).json(await callGemini(key, parts, schema));
+      return;
+    }
+
+    /* ---------- AI 解題＋錯點分析 ---------- */
+    if (mode === 'solve') {
+      if (!image && !question) { res.status(400).json({ error: '沒有題目內容' }); return; }
+
+      const parts = [{
+        text: `你是台灣的學測家教，要幫一位高三學生訂正一題他做錯的題目。
+
+題目簡述：${question || '（見圖片）'}
+科目：${subject || '（未提供）'}　單元：${unit || '（未提供）'}
+${answer ? `學生登記的正確答案：${answer}（以這個為準；若明顯不合理請在 answer 說明）` : ''}
+學生當時的作答或想法：${myAnswer || myError || '（沒有提供）'}
+${image ? '題目原圖附在後面，以圖片內容為準。' : ''}
+
+請完成：
+1. answer：正確答案（選擇題寫選項代號與內容，計算題寫最終數值與單位），一句話。
+2. steps：完整解題步驟，3～8 步，每步一句到兩句，按順序，學生照著能自己重算一次。
+3. concept：這題的關鍵觀念或公式，一到兩句。
+4. mistake：錯點分析。若有學生的作答或想法，具體指出他錯在哪一步、為什麼會那樣想；
+   若沒有，說明這題最常見的錯法。兩到三句，直接講重點。
+5. tip：下次遇到同類題的檢查要點，一句話。
+6. reasons：從這些選出最符合的錯誤類型（可多選）：${REASONS.join('、')}
+7. confidence：你對這個解答的把握，"高"、"中" 或 "低"（圖片不清楚、題目資訊不足時要誠實填低）。
+
+${NO_LATEX}
+全部用繁體中文（英文科的題目內容可保留英文）。`
+      }, ...imagePart(image, mimeType)];
+
+      const schema = {
+        type: 'OBJECT',
+        properties: {
+          answer: { type: 'STRING' },
+          steps: { type: 'ARRAY', items: { type: 'STRING' } },
+          concept: { type: 'STRING' },
+          mistake: { type: 'STRING' },
+          tip: { type: 'STRING' },
+          reasons: { type: 'ARRAY', items: { type: 'STRING', enum: REASONS } },
+          confidence: { type: 'STRING', enum: ['高', '中', '低'] }
+        },
+        required: ['answer', 'steps', 'concept', 'mistake', 'tip', 'reasons', 'confidence']
+      };
+
+      res.status(200).json(await callGemini(key, parts, schema, 0.2));
+      return;
+    }
+
+    /* ---------- 錯題練習：出一題同觀念的新題 ---------- */
+    if (mode === 'practice') {
+      if (!image && !question) { res.status(400).json({ error: '沒有題目內容' }); return; }
+      const avoidList = Array.isArray(avoid) ? avoid.slice(-6).map((q) => `- ${String(q).slice(0, 120)}`).join('\n') : '';
+
+      const parts = [{
+        text: `你是台灣的學測命題老師。學生之前做錯了下面這題，請出一題「考同一個觀念、但不是同一題」的新題目讓他練習。
+
+原題簡述：${question || '（見圖片）'}
+科目：${subject || '（未提供）'}　單元：${unit || '（未提供）'}
+${answer ? `原題答案：${answer}` : ''}
+${notes ? `學生的訂正筆記：${String(notes).slice(0, 500)}` : ''}
+${myError ? `學生之前錯在：${myError}` : ''}
+${image ? '原題圖片附在後面。' : ''}
+${avoidList ? `這些題目已經出過，不要重複：\n${avoidList}` : ''}
+
+要求：
+- 學測難度、單選題、4 個選項（options 只寫選項內容，不要加 (A) 之類的代號）。
+- 換數字、換情境或換問法，讓學生必須真的用到那個觀念；最好有一個選項正好是他之前那種錯法會選的。
+- 題目要能只靠文字作答，不要依賴圖片；需要的數據都寫在題目裡。
+- 答案必須唯一且正確，自己先驗算一次。
+- answer：正確選項的索引（0～3）。
+- explanation：詳解，三到五句，說明正解並點出誘答選項錯在哪。
+- concept：這題在練的觀念，10 字以內。
+
+${NO_LATEX}
+全部用繁體中文（英文科題目用英文出題、詳解用中文）。`
+      }, ...imagePart(image, mimeType)];
+
+      const schema = {
+        type: 'OBJECT',
+        properties: {
+          question: { type: 'STRING' },
+          options: { type: 'ARRAY', items: { type: 'STRING' } },
+          answer: { type: 'INTEGER' },
+          explanation: { type: 'STRING' },
+          concept: { type: 'STRING' }
+        },
+        required: ['question', 'options', 'answer', 'explanation', 'concept']
+      };
+
+      const out = await callGemini(key, parts, schema, 0.8);
+      if (!Array.isArray(out.options) || out.options.length < 2 ||
+          !(out.answer >= 0 && out.answer < out.options.length)) {
+        throw new Error('AI 出的題目格式不完整，請再試一次');
+      }
+      res.status(200).json(out);
       return;
     }
 

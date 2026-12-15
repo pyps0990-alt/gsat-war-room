@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=31">
+<link rel="stylesheet" href="./styles.css?v=32">
 <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png">
 <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
@@ -328,6 +328,7 @@
       <div class="card-head">
         <h2 id="mkTitle">錯題本</h2>
         <div class="head-actions">
+          <button class="btn btn-primary btn-sm" type="button" id="practiceStart">錯題練習</button>
           <button class="btn btn-ghost btn-sm" type="button" id="quizToggle" aria-pressed="false">自測模式</button>
           <button class="btn btn-ghost btn-sm" type="button" id="printBtn">匯出複習卷</button>
         </div>
@@ -560,6 +561,78 @@
   </div>
 </dialog>
 
+<!-- AI 解題＋錯點分析 -->
+<dialog id="solveDialog" class="ai-dlg" aria-labelledby="solveTitle">
+  <div class="ai-head">
+    <h2 id="solveTitle">AI 解析</h2>
+    <button class="ai-close" type="button" data-close aria-label="關閉">✕</button>
+  </div>
+  <div class="ai-scroll">
+    <p class="solve-q" id="solveQ"></p>
+    <img class="solve-img" id="solveImg" alt="題目圖片" hidden>
+    <div class="field" id="solveAsk">
+      <label for="solveMine">你當時怎麼寫的？（選填）</label>
+      <textarea id="solveMine" rows="3" maxlength="400" placeholder="例如：我選 (B)，因為我以為加速度跟速度同方向"></textarea>
+      <p class="hint">寫越具體，AI 越能指出你是在哪一步走偏的。</p>
+    </div>
+    <div class="solve-out" id="solveOut" hidden>
+      <section class="solve-sec solve-mistake">
+        <h3>你錯在哪</h3>
+        <p id="solveMistake"></p>
+      </section>
+      <section class="solve-sec">
+        <h3>關鍵觀念</h3>
+        <p id="solveConcept"></p>
+      </section>
+      <section class="solve-sec">
+        <h3>完整解法</h3>
+        <button class="btn btn-ghost btn-sm" type="button" id="solveReveal">先自己重算，算完再看</button>
+        <div id="solveFull" hidden>
+          <ol class="solve-steps" id="solveSteps"></ol>
+          <p class="solve-ans"><span class="sol-label">答案</span><span id="solveAns"></span></p>
+        </div>
+      </section>
+      <section class="solve-sec">
+        <h3>下次注意</h3>
+        <p id="solveTip"></p>
+      </section>
+      <p class="solve-warn" id="solveWarn"></p>
+    </div>
+  </div>
+  <div class="dialog-actions">
+    <button class="btn btn-ghost btn-sm" type="button" id="solveRedo" hidden>重新解析</button>
+    <button class="btn btn-ghost btn-sm" type="button" id="solveSave" hidden>存進訂正</button>
+    <button class="btn btn-primary btn-sm" type="button" id="solveGo">請 AI 解題</button>
+  </div>
+</dialog>
+
+<!-- 錯題練習：AI 依錯題出類題 -->
+<dialog id="practiceDialog" class="ai-dlg" aria-labelledby="pracTitle">
+  <div class="ai-head">
+    <h2 id="pracTitle">錯題練習</h2>
+    <span class="prac-progress" id="pracProgress"></span>
+    <button class="ai-close" type="button" data-close aria-label="關閉">✕</button>
+  </div>
+  <div class="ai-scroll">
+    <p class="prac-from" id="pracFrom"></p>
+    <p class="prac-msg" id="pracMsg"></p>
+    <div id="pracBody" hidden>
+      <p class="prac-concept" id="pracConcept"></p>
+      <p class="prac-q" id="pracQ"></p>
+      <ol class="prac-opts" id="pracOpts"></ol>
+      <div class="prac-exp" id="pracExp" hidden>
+        <p class="prac-verdict" id="pracVerdict"></p>
+        <p id="pracExpText"></p>
+      </div>
+    </div>
+    <div class="prac-summary" id="pracSummary" hidden></div>
+  </div>
+  <div class="dialog-actions">
+    <button class="btn btn-ghost btn-sm" type="button" id="pracSkip">換一題</button>
+    <button class="btn btn-primary btn-sm" type="button" id="pracNext" disabled>下一題</button>
+  </div>
+</dialog>
+
 <!-- 補充訂正內容 -->
 <dialog id="editDialog">
   <h2>補充訂正</h2>
@@ -666,8 +739,8 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="./app.js?v=31"></script>
-<script src="./google.js?v=31"></script>
-<script type="module" src="./firebase.js?v=31"></script>
+<script src="./app.js?v=32"></script>
+<script src="./google.js?v=32"></script>
+<script type="module" src="./firebase.js?v=32"></script>
 </body>
 </html>

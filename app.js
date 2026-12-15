@@ -770,11 +770,14 @@
               ${hasSolution || m.mastered ? '' : '<span class="tag tag-todo">待訂正</span>'}
             </div>
             ${solution}
-            <p class="mi-due ${due ? 'due-now' : ''}">${dueText}</p>
+            <p class="mi-due ${due ? 'due-now' : ''}">${dueText}${m.practice?.n
+              ? `<span class="mi-prac">類題 ${m.practice.ok}/${m.practice.n}</span>` : ''}</p>
             ${m.mastered ? '' : `
             <div class="mi-actions">
               <button class="btn btn-primary btn-sm" data-review-ok="${m.id}">重寫答對</button>
               <button class="btn btn-ghost btn-sm" data-review-no="${m.id}">還是錯</button>
+              <button class="btn btn-ghost btn-sm" data-mk-solve="${m.id}">${m.ai ? '看 AI 解析' : 'AI 解析'}</button>
+              <button class="btn btn-ghost btn-sm" data-mk-practice="${m.id}">練類題</button>
               <button class="btn btn-ghost btn-sm" data-mk-reflect="${m.id}">反思</button>
               <button class="btn ${hasSolution ? 'btn-ghost' : 'btn-primary'} btn-sm" data-mk-edit="${m.id}">${hasSolution ? '補充訂正' : '寫下訂正'}</button>
             </div>`}
@@ -1528,6 +1531,10 @@
       if (edit) { openEditDialog(edit.dataset.mkEdit); return; }
       const reflect = e.target.closest('[data-mk-reflect]');
       if (reflect) { openReflect(reflect.dataset.mkReflect); return; }
+      const solve = e.target.closest('[data-mk-solve]');
+      if (solve) { openSolve(solve.dataset.mkSolve); return; }
+      const prac = e.target.closest('[data-mk-practice]');
+      if (prac) { startPractice(prac.dataset.mkPractice); return; }
 
       if (ok || no) {
         const id = (ok || no).dataset.reviewOk || (ok || no).dataset.reviewNo;
@@ -1679,6 +1686,298 @@
         btn.textContent = '再試一次';
       }
     });
+  }
+
+  /* ---------- AI 解題＋錯點分析 ----------
+     先給「錯在哪」與關鍵觀念，完整解法要再按一下才展開，留一次自己重算的機會。
+     結果存在錯題上（m.ai），之後打開不用再等、也不重複花額度。 */
+  const findMistake = (id) => store.data.mistakes.find((x) => x.id === id);
+
+  async function mistakeImage(m) {
+    if (!m.imageId) return null;
+    try {
+      const blob = await idb.get(m.imageId);
+      return blob ? await blobToBase64(blob) : null;
+    } catch { return null; }
+  }
+
+  let solvingId = null;
+
+  function showSolve(out) {
+    $('#solveMistake').textContent = out.mistake || '';
+    $('#solveConcept').textContent = out.concept || '';
+    $('#solveSteps').innerHTML = (out.steps || []).map((x) => `<li>${esc(x)}</li>`).join('');
+    $('#solveAns').textContent = out.answer || '';
+    $('#solveTip').textContent = out.tip || '';
+    $('#solveWarn').textContent = out.confidence === '低'
+      ? 'AI 對這題沒什麼把握（可能是圖片不清楚或資訊不足），請和官方詳解對照。'
+      : 'AI 也會算錯，和詳解對不上時以詳解為準。';
+    $('#solveFull').hidden = true;
+    $('#solveReveal').hidden = false;
+    $('#solveOut').hidden = false;
+    $('#solveGo').hidden = true;
+    $('#solveRedo').hidden = false;
+    $('#solveSave').hidden = false;
+  }
+
+  async function openSolve(id) {
+    const m = findMistake(id);
+    if (!m) return;
+    solvingId = id;
+    $('#solveQ').textContent = `${m.subject}${m.unit ? `・${m.unit}` : ''}　${m.summary}`;
+    $('#solveMine').value = m.myAnswer || '';
+    $('#solveOut').hidden = true;
+    $('#solveGo').hidden = false;
+    $('#solveGo').disabled = false;
+    $('#solveGo').textContent = '請 AI 解題';
+    $('#solveRedo').hidden = true;
+    $('#solveSave').hidden = true;
+    const img = $('#solveImg');
+    img.hidden = true;
+    img.removeAttribute('src');
+    if (m.ai) showSolve(m.ai);
+    $('#solveDialog').showModal();
+    if (m.imageId) {
+      let url = thumbCache.get(m.imageId);
+      if (!url) {
+        const blob = await idb.get(m.imageId).catch(() => null);
+        if (blob) { url = URL.createObjectURL(blob); thumbCache.set(m.imageId, url); }
+      }
+      if (url && solvingId === id) { img.src = url; img.hidden = false; }
+    }
+  }
+
+  async function runSolve() {
+    const m = findMistake(solvingId);
+    if (!m) return;
+    const btns = ['#solveGo', '#solveRedo'].map((s) => $(s));
+    btns.forEach((b) => { b.disabled = true; });
+    const go = $('#solveGo');
+    go.hidden = false;
+    go.textContent = '解題中…（約 10～30 秒）';
+    $('#solveOut').hidden = true;
+    const id = m.id;
+    try {
+      const myAnswer = $('#solveMine').value.trim();
+      const out = await callAI({
+        mode: 'solve',
+        question: m.summary, subject: m.subject, unit: m.unit,
+        answer: m.answer, myError: m.myError, myAnswer,
+        image: await mistakeImage(m), mimeType: 'image/jpeg'
+      });
+      m.myAnswer = myAnswer;
+      m.ai = { ...out, at: new Date().toISOString() };
+      save();
+      if (solvingId === id && $('#solveDialog').open) showSolve(m.ai);
+    } catch (e) {
+      console.error(e);
+      toast('AI 解題失敗：' + e.message);
+      go.textContent = '再試一次';
+      if (m.ai) showSolve(m.ai);
+    } finally {
+      btns.forEach((b) => { b.disabled = false; });
+    }
+  }
+
+  // 把 AI 的解析寫進訂正欄位：已經自己寫的不覆蓋，筆記用附加的
+  function saveSolve() {
+    const m = findMistake(solvingId);
+    if (!m?.ai) return;
+    const a = m.ai;
+    if (!m.answer && a.answer) m.answer = a.answer.slice(0, 120);
+    if (!m.myError && a.mistake) m.myError = a.mistake.slice(0, 120);
+    const block = ['【AI 解法】', ...(a.steps || []).map((x, i) => `${i + 1}. ${x}`),
+      a.concept ? `觀念：${a.concept}` : '', a.tip ? `注意：${a.tip}` : ''].filter(Boolean).join('\n');
+    if (!(m.notes || '').includes('【AI 解法】')) m.notes = [m.notes, block].filter(Boolean).join('\n\n').slice(0, 1500);
+    if (Array.isArray(a.reasons) && a.reasons.length) {
+      m.reasons = [...new Set([...(m.reasons || []), ...a.reasons])];
+    }
+    save();
+    toast('已存進訂正。重寫時記得蓋住答案自己算一次。');
+    $('#solveDialog').close();
+  }
+
+  function bindSolve() {
+    $('#solveGo').addEventListener('click', runSolve);
+    $('#solveRedo').addEventListener('click', runSolve);
+    $('#solveSave').addEventListener('click', saveSolve);
+    $('#solveReveal').addEventListener('click', () => {
+      $('#solveFull').hidden = false;
+      $('#solveReveal').hidden = true;
+    });
+  }
+
+  /* ---------- 錯題練習 ----------
+     從錯題挑出最該練的（該重寫的、類題答對率低的優先），
+     每題請 AI 依同一個觀念出一題新的選擇題。下一題在作答時就先在背景出好。 */
+  const PRACTICE_SIZE = 5;
+  const prac = { token: 0, items: [], i: 0, ok: 0, results: [], history: new Map() };
+
+  function practicePool() {
+    const rate = (m) => (m.practice?.n ? m.practice.ok / m.practice.n : -1);
+    let pool = filteredMistakes().filter((m) => !m.mastered);
+    if (!pool.length) pool = store.data.mistakes.filter((m) => !m.mastered);
+    return pool.sort((a, b) =>
+      (isDue(b) - isDue(a)) ||
+      (rate(a) - rate(b)) ||
+      (a.practice?.last || '').localeCompare(b.practice?.last || ''))
+      .slice(0, PRACTICE_SIZE);
+  }
+
+  async function genPractice(m, token) {
+    const avoid = prac.history.get(m.id) || [];
+    const out = await callAI({
+      mode: 'practice',
+      question: m.summary, subject: m.subject, unit: m.unit,
+      answer: m.answer, notes: m.notes, myError: m.myError, avoid,
+      image: await mistakeImage(m), mimeType: 'image/jpeg'
+    });
+    if (token === prac.token) prac.history.set(m.id, [...avoid, out.question]);
+    return out;
+  }
+
+  // 依序產生；第 i 題出好之後才開始出第 i+1 題，同一題的「不要重複」清單才完整
+  function ensureGen(i) {
+    const it = prac.items[i];
+    if (!it || it.p) return;
+    const token = prac.token;
+    const prev = i > 0 ? prac.items[i - 1].p.catch(() => {}) : Promise.resolve();
+    it.p = prev.then(() => genPractice(it.m, token));
+    it.p.catch(() => {});
+  }
+
+  function startPractice(singleId) {
+    let ms;
+    if (singleId) {
+      const m = findMistake(singleId);
+      if (!m) return;
+      ms = [m, m, m];
+    } else {
+      ms = practicePool();
+      if (!ms.length) { toast('還沒有未掌握的錯題可以練習。'); return; }
+    }
+    prac.token++;
+    Object.assign(prac, { items: ms.map((m) => ({ m, p: null })), i: 0, ok: 0, results: [], done: false });
+    prac.history = new Map();
+    $('#pracTitle').textContent = singleId ? '練類題' : '錯題練習';
+    $('#pracSummary').hidden = true;
+    $('#practiceDialog').showModal();
+    showPractice();
+  }
+
+  async function showPractice() {
+    const token = prac.token;
+    const it = prac.items[prac.i];
+    $('#pracProgress').textContent = `第 ${prac.i + 1} / ${prac.items.length} 題`;
+    $('#pracFrom').textContent = `來自錯題：${it.m.subject}・${it.m.summary}`;
+    $('#pracBody').hidden = true;
+    $('#pracExp').hidden = true;
+    $('#pracNext').disabled = true;
+    $('#pracNext').textContent = prac.i + 1 < prac.items.length ? '下一題' : '看結果';
+    $('#pracSkip').disabled = true;
+    const msg = $('#pracMsg');
+    msg.hidden = false;
+    msg.textContent = 'AI 正在出題…';
+    ensureGen(prac.i);
+    let q;
+    try {
+      q = await it.p;
+    } catch (e) {
+      if (token !== prac.token) return;
+      console.error(e);
+      msg.textContent = `出題失敗：${e.message}`;
+      it.p = null;
+      $('#pracSkip').disabled = false;
+      $('#pracSkip').textContent = '重試';
+      return;
+    }
+    if (token !== prac.token) return;
+    it.q = q;
+    msg.hidden = true;
+    $('#pracSkip').disabled = false;
+    $('#pracSkip').textContent = '換一題';
+    $('#pracConcept').textContent = q.concept ? `練習觀念：${q.concept}` : '';
+    $('#pracQ').textContent = q.question;
+    $('#pracOpts').innerHTML = q.options.map((o, k) =>
+      `<li><button class="prac-opt" type="button" data-opt="${k}"><b>(${'ABCDE'[k] || k + 1})</b><span>${esc(o)}</span></button></li>`).join('');
+    $('#pracBody').hidden = false;
+    $('#practiceDialog .ai-scroll').scrollTop = 0;
+    ensureGen(prac.i + 1);
+  }
+
+  function answerPractice(k) {
+    const it = prac.items[prac.i];
+    if (!it?.q || it.picked != null) return;
+    it.picked = k;
+    const right = k === it.q.answer;
+    $$('#pracOpts .prac-opt').forEach((b, j) => {
+      b.disabled = true;
+      b.classList.toggle('is-right', j === it.q.answer);
+      b.classList.toggle('is-wrong', j === k && !right);
+    });
+    $('#pracVerdict').textContent = right ? '答對了 ✓' : `答錯了，正解是 (${'ABCDE'[it.q.answer]})`;
+    $('#pracVerdict').className = 'prac-verdict ' + (right ? 'v-ok' : 'v-no');
+    $('#pracExpText').textContent = it.q.explanation;
+    $('#pracExp').hidden = false;
+    $('#pracNext').disabled = false;
+    $('#pracSkip').disabled = true;
+    if (right) prac.ok++;
+    prac.results.push({ m: it.m, right, concept: it.q.concept });
+    const p = it.m.practice || { n: 0, ok: 0 };
+    it.m.practice = { n: p.n + 1, ok: p.ok + (right ? 1 : 0), last: new Date().toISOString() };
+    save();
+    $('#pracExp').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  function practiceSummary() {
+    prac.token++;
+    const n = prac.results.length;
+    const wrong = prac.results.filter((r) => !r.right);
+    $('#pracProgress').textContent = '';
+    $('#pracFrom').textContent = '';
+    $('#pracMsg').hidden = true;
+    $('#pracBody').hidden = true;
+    const box = $('#pracSummary');
+    box.innerHTML = `
+      <p class="prac-score">${prac.ok} <small>/ ${n}</small></p>
+      <p>${!n ? '這次沒有作答。' : wrong.length === 0 ? '全部答對，這些觀念有在進步。'
+        : '下面這些還不穩，建議打開「AI 解析」再看一次觀念：'}</p>
+      ${wrong.length ? `<ul class="prac-wrong">${[...new Map(wrong.map((r) => [r.m.id, r])).values()].map((r) =>
+        `<li><span class="tag tag-subject">${esc(r.m.subject)}</span>${esc(r.m.summary)}${r.concept ? `<small>（${esc(r.concept)}）</small>` : ''}
+          <button class="link-btn" type="button" data-prac-solve="${r.m.id}">AI 解析</button></li>`).join('')}</ul>` : ''}`;
+    box.hidden = false;
+    $('#pracSkip').disabled = false;
+    $('#pracSkip').textContent = '再練一輪';
+    $('#pracNext').disabled = false;
+    $('#pracNext').textContent = '完成';
+    prac.done = true;
+  }
+
+  function bindPractice() {
+    $('#practiceStart').addEventListener('click', () => startPractice());
+    $('#pracOpts').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-opt]');
+      if (b) answerPractice(Number(b.dataset.opt));
+    });
+    $('#pracNext').addEventListener('click', () => {
+      if (prac.done) { $('#practiceDialog').close(); return; }
+      if (prac.i + 1 < prac.items.length) { prac.i++; showPractice(); }
+      else practiceSummary();
+    });
+    $('#pracSkip').addEventListener('click', () => {
+      if (prac.done) { prac.done = false; startPractice(); return; }
+      // 換一題／重試：同一個錯題重出，後面已預先出的題目作廢重來
+      prac.token++;
+      prac.items.forEach((it, j) => { if (j >= prac.i) { it.p = null; it.q = null; it.picked = null; } });
+      showPractice();
+    });
+    $('#pracSummary').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-prac-solve]');
+      if (!b) return;
+      $('#practiceDialog').close();
+      openSolve(b.dataset.pracSolve);
+    });
+    $('#practiceDialog').addEventListener('close', () => { prac.token++; prac.done = false; });
   }
 
   /* 補充訂正內容 */
@@ -2967,6 +3266,8 @@
     bindCertificate();
     bindEditDialog();
     bindReflect();
+    bindSolve();
+    bindPractice();
     bindDialogs();
     bindBackup();
     bindTaskEditor();
