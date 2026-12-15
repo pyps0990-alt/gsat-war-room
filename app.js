@@ -676,7 +676,8 @@
   let dueOnly = false;
   let todoOnly = false;
   let quizMode = false;
-  const revealed = new Set();         // 自測模式下已翻開答案的題目
+  const revealed = new Set();
+  const expandedNotes = new Set();   // 展開了完整筆記的錯題         // 自測模式下已翻開答案的題目
   const thumbCache = new Map();
   const STATUSES = ['全部', '待重寫', '未掌握', '已掌握'];
 
@@ -751,25 +752,34 @@
       // 自測模式下先藏起「錯誤原因」，那本身就是提示
       const showReasons = !quizMode || open;
 
+      // 訂正內容統一成「標籤在上、內容在下」；筆記太長先收起來
+      const longNotes = (m.notes || '').length > 120 || (m.notes || '').split('\n').length > 4;
+      const notesOpen = expandedNotes.has(m.id);
       const solution = !hasSolution ? '' : open ? `
-        <div class="mi-solution">
-          ${m.answer ? `<p><span class="sol-label">正確答案</span>${esc(m.answer)}</p>` : ''}
-          ${m.myError ? `<p><span class="sol-label">我錯在哪</span>${esc(m.myError)}</p>` : ''}
-          ${m.notes ? `<p class="sol-notes"><span class="sol-label">訂正筆記</span>${esc(m.notes)}</p>` : ''}
-        </div>` : `
+        <dl class="mi-solution">
+          ${m.answer ? `<div class="sol-row"><dt>正確答案</dt><dd class="sol-ans">${esc(m.answer)}</dd></div>` : ''}
+          ${m.myError ? `<div class="sol-row"><dt>我錯在哪</dt><dd>${esc(m.myError)}</dd></div>` : ''}
+          ${m.notes ? `<div class="sol-row"><dt>訂正筆記</dt><dd class="sol-notes${longNotes && !notesOpen ? ' is-clamped' : ''}">${esc(m.notes)}</dd>
+            ${longNotes ? `<button class="sol-more" type="button" data-notes-toggle="${m.id}" aria-expanded="${notesOpen}">${notesOpen ? '收起' : '展開完整筆記'}</button>` : ''}</div>` : ''}
+        </dl>` : `
         <button class="btn btn-ghost btn-sm mi-reveal" data-reveal="${m.id}">想好了，看答案</button>`;
 
       return `
         <li class="mistake-item ${due ? 'is-due' : ''} ${m.mastered ? 'is-mastered' : ''}" data-id="${m.id}">
-          ${m.imageId ? `<img class="mi-thumb" data-img="${m.imageId}" alt="題目圖片縮圖，點擊放大">` : ''}
-          <div class="mi-body">
-            <p class="mi-title">${esc(m.summary)}</p>
-            <div class="mi-meta">
-              <span class="tag tag-subject">${esc(m.subject)}</span>
-              ${m.unit ? `<span class="tag">${esc(m.unit)}</span>` : ''}
-              ${showReasons ? (m.reasons || []).map((r) => `<span class="tag">${esc(r)}</span>`).join('') : ''}
-              ${hasSolution || m.mastered ? '' : '<span class="tag tag-todo">待訂正</span>'}
+          <div class="mi-top">
+            <div class="mi-head">
+              <p class="mi-title">${esc(m.summary)}</p>
+              <div class="mi-meta">
+                <span class="tag tag-subject">${esc(m.subject)}</span>
+                ${m.unit ? `<span class="tag">${esc(m.unit)}</span>` : ''}
+                ${showReasons ? (m.reasons || []).map((r) => `<span class="tag">${esc(r)}</span>`).join('') : ''}
+                ${hasSolution || m.mastered ? '' : '<span class="tag tag-todo">待訂正</span>'}
+              </div>
             </div>
+            ${m.imageId ? `<img class="mi-thumb" data-img="${m.imageId}" alt="題目圖片縮圖，點擊放大">` : ''}
+            <button class="mi-del" data-mk-del="${m.id}" aria-label="刪除錯題">✕</button>
+          </div>
+          <div class="mi-body">
             ${solution}
             <p class="mi-due ${due ? 'due-now' : ''}">${dueText}${m.practice?.n
               ? `<span class="mi-prac">類題 ${m.practice.ok}/${m.practice.n}</span>` : ''}</p>
@@ -786,7 +796,6 @@
               <button class="mi-tool" data-mk-reflect="${m.id}">反思</button>
             </div>`}
           </div>
-          <button class="mi-del" data-mk-del="${m.id}" aria-label="刪除錯題">✕</button>
         </li>`;
     }).join('');
 
@@ -1580,6 +1589,13 @@
       const edit = e.target.closest('[data-mk-edit]');
 
       if (reveal) { revealed.add(reveal.dataset.reveal); renderMistakes(); return; }
+      const more = e.target.closest('[data-notes-toggle]');
+      if (more) {
+        const id = more.dataset.notesToggle;
+        if (expandedNotes.has(id)) expandedNotes.delete(id); else expandedNotes.add(id);
+        renderMistakes();
+        return;
+      }
       if (edit) { openEditDialog(edit.dataset.mkEdit); return; }
       const reflect = e.target.closest('[data-mk-reflect]');
       if (reflect) { openReflect(reflect.dataset.mkReflect); return; }

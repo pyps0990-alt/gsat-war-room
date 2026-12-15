@@ -2384,3 +2384,37 @@ dialog.pv.is-closing { animation: fadeOut .19s ease-in forwards; }
 @media (max-width: 600px) {
   .pp-tools, .mk-tools { margin-left: -14px; margin-right: -14px; padding-left: 14px; padding-right: 14px; }
 }
+
+/* ---------- 錯題卡：統一版型（有沒有圖片都一樣對齊） ---------- */
+.mistake-item { display: block; }
+.mi-top { display: flex; align-items: flex-start; gap: 12px; }
+.mi-head { flex: 1; min-width: 0; }
+.mi-top .mi-thumb { width: 56px; height: 56px; flex-shrink: 0; }
+.mi-top .mi-del { margin: -4px -6px 0 -4px; flex-shrink: 0; }
+.mi-body { margin-top: 2px; }
+
+dl.mi-solution {
+  margin: 12px 0 0;
+  padding: 4px 14px;
+  display: block;
+}
+.sol-row { padding: 9px 0; }
+.sol-row + .sol-row { border-top: 1px solid var(--border); }
+.sol-row dt {
+  font-size: 12px; color: var(--text-2);
+  letter-spacing: .04em; margin-bottom: 2px;
+}
+.sol-row dd { margin: 0; font-size: 14.5px; line-height: 1.7; word-break: break-word; }
+.sol-row dd.sol-ans { font-weight: 500; }
+.sol-row dd.sol-notes { white-space: pre-wrap; }
+.sol-notes.is-clamped {
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 60%, transparent);
+  mask-image: linear-gradient(#000 60%, transparent);
+}
+.sol-more {
+  margin-top: 4px; padding: 4px 0;
+  border: 0; background: none; cursor: pointer;
+  font-size: 13px; font-weight: 500; color: var(--primary);
+}
+.sol-more:hover { text-decoration: underline; }
