@@ -2701,7 +2701,9 @@
         blob = await window.googleAuth.downloadDriveFile(m.driveId);
       } catch (e) {
         if (e.needAuth) {
-          throw new Error('Google 授權已過期。到「我的題本」按「從雲端硬碟選取」→「授權」後再開一次。');
+          const err = new Error('Google 授權過期了（Google 每小時會讓授權失效一次）。');
+          err.needAuth = true;
+          throw err;
         }
         if (e.status === 404 || e.status === 403) {
           throw new Error('雲端硬碟拒絕存取。可能檔案已刪除，或換了 Google 帳號；移除後重新選取一次。');
@@ -2751,10 +2753,18 @@
     $('#pvBooklet').hidden = true;
   }
 
-  function viewerMsg(text) {
+  function viewerMsg(text, action) {
     const m = $('#pvMsg');
     m.hidden = !text;
     m.textContent = text || '';
+    if (text && action) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn btn-primary btn-sm pv-msg-btn';
+      b.textContent = action.label;
+      b.addEventListener('click', action.run);
+      m.append(document.createElement('br'), b);
+    }
   }
 
   /* source: { title, files?: [{type,url}], index?, mine? } */
@@ -2798,6 +2808,21 @@
     } catch (e) {
       if (token !== viewer.token) return;
       console.error(e);
+      if (e.needAuth) {
+        // 授權視窗必須在點擊當下打開，所以給一顆按鈕，按完直接重開這份題本
+        viewerMsg(e.message, {
+          label: '重新連線 Google，再開一次',
+          run: async () => {
+            try {
+              await window.googleAuth.authorizeDrive();
+              openPaper(source);
+            } catch (err) {
+              toast(/popup|closed/i.test(err.message) ? '授權視窗被關掉了，再按一次試試。' : `授權沒有完成：${err.message}`);
+            }
+          }
+        });
+        return;
+      }
       viewerMsg(`開不起來：${e.message || e}`);
       return;
     }

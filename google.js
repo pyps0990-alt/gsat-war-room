@@ -30,6 +30,7 @@
   let token = null;         // { access_token, expires_at }
   let tokenClient = null;
   let onTokenError = () => {};
+  let hint = '';             // 目前登入的 Google 帳號，重新授權時直接帶入
 
   /* ---------- 小工具 ---------- */
   const b64 = (str) => {
@@ -42,7 +43,7 @@
 
   const loadToken = () => {
     try {
-      const t = JSON.parse(sessionStorage.getItem(TOKEN_KEY) || 'null');
+      const t = JSON.parse(localStorage.getItem(TOKEN_KEY) || 'null');
       if (t && t.expires_at > Date.now() + 60000) return t;
     } catch { /* ignore */ }
     return null;
@@ -50,7 +51,7 @@
 
   const saveToken = (t) => {
     token = t;
-    try { sessionStorage.setItem(TOKEN_KEY, JSON.stringify(t)); } catch { /* ignore */ }
+    try { localStorage.setItem(TOKEN_KEY, JSON.stringify(t)); } catch { /* ignore */ }
   };
 
   const isSignedIn = () => !!(token && token.expires_at > Date.now() + 60000);
@@ -83,7 +84,7 @@
         adoptToken(res.access_token, res.expires_in);
         resolve(token);
       };
-      tokenClient.requestAccessToken({ prompt: '' });
+      tokenClient.requestAccessToken({ prompt: '', login_hint: hint || undefined });
     });
   }
 
@@ -92,7 +93,7 @@
       try { window.google.accounts.oauth2.revoke(token.access_token); } catch { /* ignore */ }
     }
     token = null;
-    try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+    try { localStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
   }
 
   const ensureToken = async () => {
@@ -139,7 +140,7 @@
         resolve(token);
       };
       onTokenError = (err) => reject(new Error(err?.type || 'popup_closed'));
-      tokenClient.requestAccessToken({ prompt: '', include_granted_scopes: true });
+      tokenClient.requestAccessToken({ prompt: '', include_granted_scopes: true, login_hint: hint || undefined });
     });
   }
 
@@ -161,6 +162,7 @@
     const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`,
       { headers: { Authorization: `Bearer ${token.access_token}` } });
     if (res.status === 401 || res.status === 403) {
+      if (res.status === 401) token = null;
       const e = new Error(`Drive ${res.status}`);
       e.needAuth = true;
       throw e;
@@ -179,6 +181,7 @@
       const err = new Error(`Drive ${res.status}`);
       err.status = res.status;
       err.needAuth = res.status === 401;
+      if (err.needAuth) token = null;
       throw err;
     }
     return res.blob();
@@ -197,7 +200,9 @@
     token = loadToken();
   }
 
-  window.googleAuth = { isSignedIn, adoptToken, signOut, sendMail, authorizeDrive, listPdfs, downloadDriveFile, configured: !!CLIENT_ID };
+  const setHint = (email) => { hint = email || ''; };
+
+  window.googleAuth = { isSignedIn, adoptToken, setHint, signOut, sendMail, authorizeDrive, listPdfs, downloadDriveFile, configured: !!CLIENT_ID };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
   else mount();

@@ -199,6 +199,7 @@
     fb.onAuthStateChanged(auth, async (u) => {
       user = u;
       renderBar();
+      window.googleAuth?.setHint?.(u?.email || '');
       if (!u) return;
       try {
         setStatus('同步中…');
