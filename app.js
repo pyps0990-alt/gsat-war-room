@@ -2669,7 +2669,7 @@
       filesEl.innerHTML = '';
     }
 
-    if (!dlg.open) dlg.showModal();
+    if (!dlg.open || dlg._closing) dlg.showModal();
     viewerMsg('載入中…');
 
     let blob;
@@ -3305,6 +3305,7 @@
     document.documentElement.style.zoom = z === 1 ? '' : String(z);
     $$('.zoom-ctrl .seg-btn').forEach((b) =>
       b.setAttribute('aria-pressed', String(Number(b.dataset.zoom) === z)));
+    moveTabIndicator(true);
   }
 
   function bindZoom() {
@@ -3319,11 +3320,81 @@
   }
 
   /* 手機分頁切換 */
+  /* ---------- 動畫：分頁進場、分頁指示條、對話框開關 ---------- */
+  const EASE_OUT = 'cubic-bezier(.2, .8, .2, 1)';
+
+  function visibleBlocks() {
+    return $$('main > [data-group], main .bento > [data-group]')
+      .filter((el) => getComputedStyle(el).display !== 'none');
+  }
+
+  // 依序淡入；只動 opacity／transform，交給合成層處理才順
+  function animateIn(els, { y = 12, stagger = 45, max = 220, duration = 420 } = {}) {
+    if (reduceMotion) return;
+    els.forEach((el, i) => {
+      el.getAnimations().forEach((a) => a.cancel());
+      el.animate(
+        [{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: 'none' }],
+        { duration, delay: Math.min(i * stagger, max), easing: EASE_OUT, fill: 'backwards' }
+      );
+    });
+  }
+
+  function moveTabIndicator(instant = false) {
+    const nav = $('#tabbar');
+    const ind = $('#tabInd');
+    if (!nav || !ind) return;
+    const tab = $('.tab[aria-selected="true"]');
+    if (!tab || !tab.offsetWidth) { ind.style.opacity = '0'; return; }
+    if (instant || reduceMotion) ind.classList.add('no-anim');
+    ind.style.opacity = '1';
+    ind.style.width = tab.offsetWidth + 'px';
+    ind.style.height = tab.offsetHeight + 'px';
+    ind.style.transform = `translate(${tab.offsetLeft}px, ${tab.offsetTop}px)`;
+    if (instant || reduceMotion) { void ind.offsetWidth; ind.classList.remove('no-anim'); }
+    nav.classList.add('has-ind');
+  }
+
+  // 對話框：開啟有進場動畫，關閉先播退場再真正關掉
+  function bindDialogMotion() {
+    if (reduceMotion || typeof HTMLDialogElement === 'undefined') return;
+    const proto = HTMLDialogElement.prototype;
+    const nativeClose = proto.close;
+    const nativeShow = proto.showModal;
+    proto.close = function (rv) {
+      if (!this.open) return nativeClose.call(this, rv);
+      if (this._closing) return;
+      this._closing = true;
+      this.classList.add('is-closing');
+      this._closeTimer = setTimeout(() => {
+        this._closing = false;
+        this.classList.remove('is-closing');
+        nativeClose.call(this, rv);
+      }, 190);
+    };
+    proto.showModal = function () {
+      // 還在播退場動畫時又被打開：取消這次關閉，它本來就還開著
+      if (this._closing) {
+        clearTimeout(this._closeTimer);
+        this._closing = false;
+        this.classList.remove('is-closing');
+        return;
+      }
+      return nativeShow.call(this);
+    };
+  }
+
   function setView(name) {
+    const changed = document.body.dataset.view !== name;
     document.body.dataset.view = name;
     $$('.tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.view === name)));
     renderViewHead();
-    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+    moveTabIndicator();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    if (changed) {
+      animateIn([$('.view-titles')], { y: 6, duration: 320 });
+      animateIn(visibleBlocks());
+    }
     // 讀 offsetHeight 強制同步套用新版面，圖表才量得到容器寬度；
     // 仍隱藏時 renderChart 會自行略過。
     void document.body.offsetHeight;
@@ -3429,17 +3500,19 @@
       renderAll();
     };
 
-    $$('.card').forEach((c, i) => {
-      if (reduceMotion) return;
-      c.style.animationDelay = `${Math.min(i * 45, 320)}ms`;
-      c.classList.add('rise-in');
-    });
+    // 只讓眼前這一頁的區塊進場，隱藏分頁的卡片不必白跑動畫
+    animateIn(visibleBlocks(), { stagger: 55, max: 280, duration: 520 });
+    moveTabIndicator(true);
+    window.addEventListener('resize', () => moveTabIndicator(true));
+    if (document.fonts?.ready) document.fonts.ready.then(() => moveTabIndicator(true));
 
     // 跨過午夜時自動換到新的一天
     setInterval(() => {
       if ($('#todayChip').textContent.indexOf(fmtDate(today())) === -1) renderAll();
     }, 60000);
   }
+
+  bindDialogMotion();
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();

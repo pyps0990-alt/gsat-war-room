@@ -2243,3 +2243,84 @@ dialog.sheet .mistake-form > .btn[type="submit"] {
   body[data-view="stats"] .card-week { grid-row: 1; }
   body[data-view="stats"] .bento { grid-auto-flow: row dense; }
 }
+
+/* ============================================================
+   動態：順暢、短促、只動 transform／opacity
+   ============================================================ */
+html { -webkit-tap-highlight-color: transparent; }
+
+/* 分頁指示條：在分頁之間滑動，取代每顆分頁各自變色 */
+.tab-ind {
+  position: absolute; top: 0; left: 0;
+  width: 0; height: 0;
+  border-radius: 13px;
+  background: var(--primary-soft);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
+  transition: transform .42s cubic-bezier(.3, 1.25, .45, 1),
+              width .42s cubic-bezier(.3, 1.25, .45, 1),
+              height .42s cubic-bezier(.3, 1.25, .45, 1),
+              opacity .2s ease;
+}
+.tab-ind.no-anim { transition: none; }
+@media (min-width: 981px) { .tab-ind { border-radius: 12px; } }
+.tab { z-index: 1; }
+.tabbar.has-ind .tab[aria-selected="true"],
+.tabbar.has-ind .tab[aria-selected="true"]:hover { background: none; }
+.tab svg { transition: transform .3s cubic-bezier(.3, 1.4, .5, 1), stroke-width .2s ease; }
+.tab[aria-selected="true"] svg { transform: translateY(-1px) scale(1.06); }
+@media (min-width: 981px) { .tab[aria-selected="true"] svg { transform: none; } }
+.tab:active { transform: none; }
+.tab:active svg { transform: scale(.88); transition-duration: .1s; }
+
+/* 按壓回饋 */
+.btn, .chip, .seg-btn, .pp-open, .pp-file, .pp-done, .mi-tool, .glance-btn,
+.icon-btn, .add-toggle > summary, .pp-year > summary, .step-btn, .task {
+  transition-property: transform, background-color, border-color, color, box-shadow, opacity;
+  transition-duration: .2s;
+  transition-timing-function: var(--ease);
+}
+.btn:active, .chip:active, .seg-btn:active, .pp-file:active, .mi-tool:active,
+.glance-btn:active, .add-toggle > summary:active, .step-btn:active {
+  transform: scale(.96);
+  transition-duration: .08s;
+}
+.pp-open:active, .task:active, .pp-year > summary:active { transform: scale(.985); transition-duration: .08s; }
+.pp-done:active svg { transform: scale(.85); }
+.pp-done svg { transition: transform .25s cubic-bezier(.3, 1.5, .5, 1), background-color .2s ease, border-color .2s ease, stroke .2s ease; }
+.pp-done[aria-pressed="true"] svg { animation: popCheck .34s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes popCheck { 0% { transform: scale(.6); } 100% { transform: scale(1); } }
+
+/* 收合區塊展開時，內容淡入下滑 */
+details[open] > :not(summary) { animation: unfold .3s cubic-bezier(.2, .8, .2, 1); }
+@keyframes unfold { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.pp-year > summary::before, .add-toggle > summary { transition: transform .25s var(--ease), background-color .2s ease, border-color .2s ease; }
+
+/* 對話框：開啟、關閉 */
+dialog[open] { animation: dlgIn .3s cubic-bezier(.2, .9, .25, 1); }
+dialog[open]::backdrop { animation: fadeIn .3s ease; }
+dialog.is-closing { animation: dlgOut .19s ease-in forwards; }
+dialog.is-closing::backdrop { animation: fadeOut .19s ease-in forwards; }
+@keyframes dlgIn { from { opacity: 0; transform: translateY(14px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes dlgOut { to { opacity: 0; transform: translateY(10px) scale(.98); } }
+@keyframes fadeIn { from { opacity: 0; } }
+@keyframes fadeOut { to { opacity: 0; } }
+dialog.pv[open] { animation: fadeIn .22s ease; }
+dialog.pv.is-closing { animation: fadeOut .19s ease-in forwards; }
+@media (max-width: 640px) {
+  dialog.sheet[open] { animation: sheetIn .38s cubic-bezier(.2, .9, .25, 1); }
+  dialog.sheet.is-closing { animation: sheetOut .22s cubic-bezier(.4, 0, 1, 1) forwards; }
+}
+@keyframes sheetIn { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes sheetOut { to { transform: translateY(100%); } }
+
+/* 清單列與錯題卡的狀態變化 */
+.mistake-item { transition: border-color .3s var(--ease), box-shadow .3s var(--ease), opacity .3s var(--ease), background-color .3s var(--ease); }
+.glance-btn { transition: background-color .25s ease, transform .2s var(--ease); }
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-ind { transition: none; }
+  dialog[open], dialog[open]::backdrop, details[open] > :not(summary) { animation: none; }
+}
