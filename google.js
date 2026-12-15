@@ -26,6 +26,8 @@
   const DRIVE_READ = 'https://www.googleapis.com/auth/drive.readonly';
 
   const TOKEN_KEY = 'gsat-google-token';
+  const GRANT_KEY = 'gsat-google-grant';   // 伺服器加密過的長期授權，只有本站伺服器解得開
+  const API = '/api/google-token';
 
   let token = null;         // { access_token, expires_at }
   let tokenClient = null;
@@ -89,6 +91,11 @@
   }
 
   function signOut() {
+    const grant = getGrant();
+    if (grant) {
+      idToken().then((id) => id && callServer({ action: 'revoke', grant, idToken: id })).catch(() => {});
+      setGrant('');
+    }
     if (token?.access_token && window.google?.accounts?.oauth2) {
       try { window.google.accounts.oauth2.revoke(token.access_token); } catch { /* ignore */ }
     }
@@ -96,8 +103,93 @@
     try { localStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
   }
 
+  /* ---------- 長期授權（伺服器代換權杖，不會每小時過期） ---------- */
+  const getGrant = () => { try { return localStorage.getItem(GRANT_KEY) || ''; } catch { return ''; } };
+  const setGrant = (g) => {
+    try { if (g) localStorage.setItem(GRANT_KEY, g); else localStorage.removeItem(GRANT_KEY); } catch { /* ignore */ }
+  };
+  const hasGrant = () => !!getGrant();
+
+  let serverReadyP = null;
+  const serverReady = () => {
+    if (!serverReadyP) {
+      serverReadyP = fetch(API).then((r) => (r.ok ? r.json() : {})).then((j) => !!j.ready).catch(() => false);
+    }
+    return serverReadyP;
+  };
+
+  const idToken = async () => {
+    try { return (await window.appCloudSync?.idToken?.()) || null; } catch { return null; }
+  };
+
+  async function callServer(body) {
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(j.error || `HTTP ${r.status}`); e.revoked = !!j.revoked; throw e; }
+    return j;
+  }
+
+  /* 有長期授權就靜默換一組新權杖，不跳任何視窗；成功回傳 true */
+  let silentP = null;
+  function silentRefresh() {
+    const grant = getGrant();
+    if (!grant) return Promise.resolve(false);
+    if (silentP) return silentP;
+    silentP = (async () => {
+      const id = await idToken();
+      if (!id) return false;
+      try {
+        const j = await callServer({ action: 'refresh', grant, idToken: id });
+        adoptToken(j.access_token, j.expires_in);
+        return true;
+      } catch (e) {
+        if (e.revoked) setGrant('');   // 使用者撤銷了授權，之後要重新連線
+        console.warn('Google 授權換發失敗', e.message);
+        return false;
+      }
+    })().finally(() => { silentP = null; });
+    return silentP;
+  }
+
+  /* 用授權碼流程連線：只要按一次，之後由伺服器自動續期 */
+  function connectLongTerm() {
+    return new Promise((resolve, reject) => {
+      const codeClient = window.google.accounts.oauth2.initCodeClient({
+        client_id: CLIENT_ID,
+        scope: SCOPES,
+        ux_mode: 'popup',
+        include_granted_scopes: true,
+        login_hint: hint || undefined,
+        callback: async (res) => {
+          if (res.error) { reject(new Error(res.error)); return; }
+          if (!window.google.accounts.oauth2.hasGrantedAnyScope(res, DRIVE_READ)) {
+            reject(new Error('沒有勾選「查看雲端硬碟檔案」的權限'));
+            return;
+          }
+          try {
+            // 視窗已經關了，這時候才去拿 Firebase ID token（它也只有 1 小時，不能先存著）
+            const id = await idToken();
+            if (!id) throw new Error('請先在設定裡登入 Google 帳號');
+            const j = await callServer({ action: 'exchange', code: res.code, idToken: id });
+            adoptToken(j.access_token, j.expires_in);
+            if (j.grant) setGrant(j.grant);
+            resolve({ token, longTerm: !!j.grant });
+          } catch (e) { reject(e); }
+        },
+        error_callback: (err) => reject(new Error(err?.type || 'popup_closed'))
+      });
+      codeClient.requestCode();
+    });
+  }
+
+  /* 有權杖就用；過期了先靜默換發，最後才退回會跳視窗的舊做法 */
+  async function freshToken() {
+    if (isSignedIn()) return true;
+    return silentRefresh();
+  }
+
   const ensureToken = async () => {
-    if (!isSignedIn()) await refresh();
+    if (!(await freshToken())) await refresh();
     return token.access_token;
   };
 
@@ -126,7 +218,21 @@
   /* ---------- Drive：列出題本、下載題本 ---------- */
 
   /* 要求雲端硬碟讀取權限。會跳出 Google 授權視窗，所以只能在點擊當下呼叫。 */
-  function authorizeDrive() {
+  async function authorizeDrive() {
+    if (!window.google?.accounts?.oauth2) throw new Error('Google 登入元件尚未載入，稍後再試');
+    // 註：要在點擊當下打開視窗，所以只用已經拿到的結果，不在這裡等網路
+    if (serverReadyCached === true && window.appCloudSync?.isSignedIn?.()) return connectLongTerm();
+    return authorizeShortTerm();
+  }
+
+  /* 預先準備好伺服器狀態與 ID token，按下按鈕時才不必等網路（iPhone 會擋延遲開的視窗） */
+  let serverReadyCached = null;
+  async function prepare() {
+    serverReadyCached = await serverReady();
+    return { server: serverReadyCached, longTerm: hasGrant() };
+  }
+
+  function authorizeShortTerm() {
     return new Promise((resolve, reject) => {
       initClient();
       if (!tokenClient) { reject(new Error('Google 登入元件尚未載入，稍後再試')); return; }
@@ -145,8 +251,9 @@
   }
 
   /* 列出 PDF。沒有權杖或權限不足時丟出 needAuth，畫面改顯示授權按鈕。 */
-  async function listPdfs({ query = '', pageToken = '' } = {}) {
-    if (!isSignedIn()) { const e = new Error('需要授權'); e.needAuth = true; throw e; }
+  async function listPdfs(opts = {}, retried = false) {
+    const { query = '', pageToken = '' } = opts;
+    if (!(await freshToken())) { const e = new Error('需要授權'); e.needAuth = true; throw e; }
     const q = ["mimeType='application/pdf'", 'trashed=false'];
     const term = query.trim().replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     if (term) q.push(`name contains '${term}'`);
@@ -161,6 +268,10 @@
     if (pageToken) params.set('pageToken', pageToken);
     const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`,
       { headers: { Authorization: `Bearer ${token.access_token}` } });
+    if (res.status === 401 && !retried) {
+      token = null;
+      if (await silentRefresh()) return listPdfs(opts, true);
+    }
     if (res.status === 401 || res.status === 403) {
       if (res.status === 401) token = null;
       const e = new Error(`Drive ${res.status}`);
@@ -171,12 +282,16 @@
     return res.json();
   }
 
-  async function downloadDriveFile(id) {
+  async function downloadDriveFile(id, retried = false) {
     const get = (at) => fetch(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`,
       { headers: { Authorization: `Bearer ${at}` } });
-    if (!isSignedIn()) { const e = new Error('需要授權'); e.status = 401; e.needAuth = true; throw e; }
+    if (!(await freshToken())) { const e = new Error('需要授權'); e.status = 401; e.needAuth = true; throw e; }
     const res = await get(token.access_token);
+    if (res.status === 401 && !retried) {
+      token = null;
+      if (await silentRefresh()) return downloadDriveFile(id, true);
+    }
     if (!res.ok) {
       const err = new Error(`Drive ${res.status}`);
       err.status = res.status;
@@ -198,11 +313,12 @@
     document.head.appendChild(s);
 
     token = loadToken();
+    prepare().catch(() => {});
   }
 
   const setHint = (email) => { hint = email || ''; };
 
-  window.googleAuth = { isSignedIn, adoptToken, setHint, signOut, sendMail, authorizeDrive, listPdfs, downloadDriveFile, configured: !!CLIENT_ID };
+  window.googleAuth = { isSignedIn, adoptToken, setHint, signOut, prepare, hasGrant, sendMail, authorizeDrive, listPdfs, downloadDriveFile, configured: !!CLIENT_ID };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
   else mount();

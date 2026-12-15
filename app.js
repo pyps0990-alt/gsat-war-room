@@ -1362,7 +1362,7 @@
 
     const subject = `兌換證書：${lastCert.name}`;
 
-    if (window.googleAuth?.isSignedIn?.()) {
+    if (window.googleAuth?.isSignedIn?.() || window.googleAuth?.hasGrant?.()) {
       try {
         await window.googleAuth.sendMail(to, subject, certHtml(lastCert));
         toast(`證書已寄到 ${to}`);
@@ -2701,7 +2701,7 @@
         blob = await window.googleAuth.downloadDriveFile(m.driveId);
       } catch (e) {
         if (e.needAuth) {
-          const err = new Error('Google 授權過期了（Google 每小時會讓授權失效一次）。');
+          const err = new Error('需要重新連線 Google 雲端硬碟。');
           err.needAuth = true;
           throw err;
         }
@@ -2814,7 +2814,8 @@
           label: '重新連線 Google，再開一次',
           run: async () => {
             try {
-              await window.googleAuth.authorizeDrive();
+              const r = await window.googleAuth.authorizeDrive();
+              if (r?.longTerm) toast('已連線 Google，之後會自動續期，不用再重新連線。');
               openPaper(source);
             } catch (err) {
               toast(/popup|closed/i.test(err.message) ? '授權視窗被關掉了，再按一次試試。' : `授權沒有完成：${err.message}`);
@@ -3262,7 +3263,8 @@
     // 授權會跳出 Google 視窗，必須在點擊當下呼叫
     $('#ddAuthBtn').addEventListener('click', async () => {
       try {
-        await window.googleAuth.authorizeDrive();
+        const r = await window.googleAuth.authorizeDrive();
+        if (r?.longTerm) toast('已連線 Google，之後會自動續期，不用再重新連線。');
         loadDriveFiles(true);
       } catch (e) {
         console.error(e);

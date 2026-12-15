@@ -154,6 +154,7 @@
 
   async function signOutNow() {
     if (pushTimer) { clearTimeout(pushTimer); await push(); }
+    window.googleAuth?.signOut?.();   // 一併撤銷雲端硬碟的長期授權
     await fb.signOut(auth);
   }
 
@@ -200,6 +201,7 @@
       user = u;
       renderBar();
       window.googleAuth?.setHint?.(u?.email || '');
+      window.googleAuth?.prepare?.().catch(() => {});
       if (!u) return;
       try {
         setStatus('同步中…');
@@ -217,6 +219,7 @@
   window.appCloudSync = {
     schedulePush,
     isSignedIn: () => !!user,
+    idToken: () => (user ? user.getIdToken() : Promise.resolve(null)),
     get ready() { return ready; }
   };
 
