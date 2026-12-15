@@ -2478,21 +2478,54 @@
       </li>`;
   }
 
-  function mineRow(m) {
-    const done = store.data.paperDone[m.id];
-    const where = m.source === 'drive' ? '雲端硬碟' : '這台裝置';
-    const opts = MINE_SUBJECTS.map((s) => `<option${s === m.subject ? ' selected' : ''}>${s}</option>`).join('');
+  /* 我的題本：同一份考卷的試題／答題卷／詳解合併成一列 */
+  const MINE_PART = /[\s_\-－—·・.]*[（(【\[〔]?\s*(試題本|試題卷|試題|題本|試卷|題目卷|題目|答題卷|答案卷|作答卷|參考答案|答案|解答|詳解|解析|非選擇題評分原則|非選評分|評分原則|評分標準)\s*[）)】\]〕]?\s*$/;
+  const MAIN_PART = /^(試題本|試題卷|試題|題本|試卷|題目卷|題目)$/;
+  function minePart(name) {
+    const base = name.replace(/\.pdf$/i, '').trim();
+    const m = base.match(MINE_PART);
+    if (!m || m.index === 0) return { stem: base, part: '' };
+    return { stem: base.slice(0, m.index).trim(), part: m[1] };
+  }
+  function groupMine(list) {
+    const groups = new Map();
+    list.forEach((m) => {
+      const { stem, part } = minePart(m.name);
+      const key = `${m.source}|${stem}`;
+      if (!groups.has(key)) groups.set(key, { stem, items: [] });
+      groups.get(key).items.push({ m, part });
+    });
+    return [...groups.values()].map((g) => {
+      // 試題排第一，其他保持加入順序
+      g.items.sort((x, y) => (MAIN_PART.test(y.part) ? 1 : 0) - (MAIN_PART.test(x.part) ? 1 : 0));
+      g.main = g.items[0].m;
+      g.ids = g.items.map((x) => x.m.id).join(',');
+      return g;
+    });
+  }
+
+  function mineRow(g) {
+    const multi = g.items.length > 1;
+    const title = multi ? g.stem : g.main.name.replace(/\.pdf$/i, '');
+    const done = g.items.map((x) => store.data.paperDone[x.m.id]).find(Boolean);
+    const where = g.main.source === 'drive' ? '雲端硬碟' : '這台裝置';
+    const opts = MINE_SUBJECTS.map((s) => `<option${s === g.main.subject ? ' selected' : ''}>${s}</option>`).join('');
+    const chips = multi ? g.items.map((x) => `
+      <button class="pp-chip${x.m === g.main ? ' is-main' : ''}" type="button" data-mopen="${esc(x.m.id)}">${esc(x.part || '檔案')}</button>`).join('') : '';
     return `
       <li class="pp-item is-mine${done ? ' is-done' : ''}">
-        <button class="pp-open" type="button" data-mopen="${esc(m.id)}">
-          <span class="pp-name">${esc(m.name)}</span>
-          <span class="pp-where">${where}</span>
-        </button>
-        <div class="pp-files">
-          <select class="pp-subj" data-msubj="${esc(m.id)}" aria-label="「${esc(m.name)}」的科目">${opts}</select>
-          <button class="pp-file pp-del" type="button" data-mdel="${esc(m.id)}" aria-label="從清單移除「${esc(m.name)}」">移除</button>
+        <div class="pp-mine-main">
+          <button class="pp-open" type="button" data-mopen="${esc(g.main.id)}">
+            <span class="pp-name">${esc(title)}</span>
+          </button>
+          ${chips ? `<div class="pp-chips">${chips}</div>` : ''}
+          <div class="pp-meta">
+            <select class="pp-subj" data-msubj="${esc(g.ids)}" aria-label="「${esc(title)}」的科目">${opts}</select>
+            <span class="pp-where">${where}${multi ? `・${g.items.length} 個檔案` : ''}</span>
+            <button class="pp-del-link" type="button" data-mdel="${esc(g.ids)}" aria-label="從清單移除「${esc(title)}」">移除</button>
+          </div>
         </div>
-        ${doneBtn(m.id, done, m.name)}
+        ${doneBtn(g.ids, done, title)}
       </li>`;
   }
 
@@ -2512,7 +2545,7 @@
         subjectMatch(m.subject) &&
         (!q || m.name.toLowerCase().includes(q)));
       list.dataset.view = 'mine';
-      list.innerHTML = mine.length ? `<ul class="pp-rows">${mine.map(mineRow).join('')}</ul>` : '';
+      list.innerHTML = mine.length ? `<ul class="pp-rows">${groupMine(mine).map(mineRow).join('')}</ul>` : '';
       empty.hidden = mine.length > 0;
       empty.textContent = store.data.myPapers.length
         ? '沒有符合篩選的題本。'
@@ -3205,30 +3238,36 @@
       }
       const del = e.target.closest('[data-mdel]');
       if (del) {
-        const m = store.data.myPapers.find((x) => x.id === del.dataset.mdel);
-        if (!m) return;
-        const note = m.source === 'drive' ? '（雲端硬碟裡的檔案不會被刪除）' : '';
-        if (!confirm(`從清單移除「${m.name}」？${note}`)) return;
-        if (m.blobId) idb.del(m.blobId).catch(() => {});
-        papers.blobs.delete(`mine:${m.id}`);
-        store.data.myPapers = store.data.myPapers.filter((x) => x !== m);
-        delete store.data.paperDone[m.id];
+        const ids = del.dataset.mdel.split(',');
+        const ms = store.data.myPapers.filter((x) => ids.includes(x.id));
+        if (!ms.length) return;
+        const note = ms[0].source === 'drive' ? '（雲端硬碟裡的檔案不會被刪除）' : '';
+        const what = ms.length > 1 ? `「${minePart(ms[0].name).stem}」的 ${ms.length} 個檔案` : `「${ms[0].name}」`;
+        if (!confirm(`從清單移除${what}？${note}`)) return;
+        ms.forEach((m) => {
+          if (m.blobId) idb.del(m.blobId).catch(() => {});
+          papers.blobs.delete(`mine:${m.id}`);
+          delete store.data.paperDone[m.id];
+        });
+        store.data.myPapers = store.data.myPapers.filter((x) => !ms.includes(x));
         save();
         return;
       }
       const done = e.target.closest('[data-pdone]');
       if (done) {
-        const id = done.dataset.pdone;
-        if (store.data.paperDone[id]) delete store.data.paperDone[id];
-        else store.data.paperDone[id] = today();
+        // 合併的題本會帶多個 id：有任一份標記過就全部取消，否則記在第一份（試題）上
+        const ids = done.dataset.pdone.split(',');
+        if (ids.some((i) => store.data.paperDone[i])) ids.forEach((i) => delete store.data.paperDone[i]);
+        else store.data.paperDone[ids[0]] = today();
         save();
       }
     });
     $('#ppList').addEventListener('change', (e) => {
       const sel = e.target.closest('[data-msubj]');
       if (!sel) return;
-      const m = store.data.myPapers.find((x) => x.id === sel.dataset.msubj);
-      if (m) { m.subject = sel.value; save(); }
+      const ids = sel.dataset.msubj.split(',');
+      store.data.myPapers.forEach((m) => { if (ids.includes(m.id)) m.subject = sel.value; });
+      save();
     });
 
     $('#ppDrive').addEventListener('click', addFromDrive);
