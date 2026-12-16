@@ -2717,7 +2717,7 @@
   }
 
   /* ---------- 檢視器 ---------- */
-  const viewer = { token: 0, url: null, blob: null, name: '', tabUrl: null, srcUrl: null, mode: null, doc: null, zoom: 1, pageUrls: [], booklet: null };
+  const viewer = { token: 0, url: null, blob: null, name: '', tabUrl: null, srcUrl: null, mode: null, doc: null, zoom: 1, pageUrls: [], booklet: null, landscape: false };
 
   // 桌機瀏覽器有內建 PDF 檢視器，直接嵌入最清楚、列印也最完整；
   // 手機（尤其 Android）嵌入 PDF 只會變成下載，改用 PDF.js 自己畫
@@ -2740,7 +2740,7 @@
     if (viewer.url) URL.revokeObjectURL(viewer.url);
     viewer.doc?.destroy?.();
     viewer.pageUrls.forEach((u) => URL.revokeObjectURL(u));
-    Object.assign(viewer, { url: null, blob: null, doc: null, mode: null, tabUrl: null, srcUrl: null, pageUrls: [], booklet: null });
+    Object.assign(viewer, { url: null, blob: null, doc: null, mode: null, tabUrl: null, srcUrl: null, pageUrls: [], booklet: null, landscape: false });
     setZoom(1);
     $('#pvZoom').hidden = true;
     const frame = $('#pvFrame');
@@ -2988,6 +2988,7 @@
       wrap.appendChild(img);
       // 同一張圖也放進列印區：按「列印」時不用再等，才能在點擊當下叫出列印
       //（iPhone 規定列印要緊接在點擊之後，拖幾秒就會被擋）
+      if (i === 1) viewer.landscape = canvas.width > canvas.height;
       const sheet = document.createElement('div');
       sheet.className = 'print-sheet';
       const pimg = new Image();
@@ -3116,8 +3117,16 @@
     const zoom = document.documentElement.style.zoom;
     document.documentElement.style.zoom = '';
     document.body.classList.add('is-printing-paper');
+    // 答題卷是橫式 A3：改用橫向紙張，否則會縮成一小張、轉九十度印在直式紙上
+    const pageStyle = document.createElement('style');
+    if (viewer.landscape) {
+      pageStyle.textContent = '@media print { @page { size: A4 landscape; margin: 8mm; } ' +
+        '.print-sheet img { max-width: 100% !important; max-height: 188mm !important; } }';
+      document.head.appendChild(pageStyle);
+    }
     const done = () => {
       document.documentElement.style.zoom = zoom;
+      pageStyle.remove();
       document.body.classList.remove('is-printing-paper');
       window.removeEventListener('afterprint', done);
     };
